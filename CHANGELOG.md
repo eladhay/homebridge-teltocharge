@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.0-preview.8
+
+- Requests a fresh connector report after the matching StopTransaction when the previous reading is no longer valid. The command still needs a real idle status to succeed. The follow-up request cannot issue another Stop.
+
 ## 0.1.0-preview.7
 
 - Supports a supervised Default ID trial and a separately authorized return to no-authorization mode. Requires a private opt-in, matching station, fresh idle report, single-use permit and readback.

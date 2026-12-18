@@ -148,10 +148,21 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   await denyUnpaired(false)
   assert.deepEqual(await tile.read(),[true,true])
   const stop=tile.write(false,paired)
+  // The final await below asserts success even if the fake peer fails early.
+  stop.catch(()=>{})
   const req=await next()
   assert.deepEqual(req.slice(2),['RemoteStopTransaction',{transactionId:tx.transactionId}])
   send([3,req[1],{status:'Accepted'}])
   await call('StopTransaction',{transactionId:tx.transactionId,meterStop:550,timestamp:stamp()})
+  // The EVC121 can end the transaction without a usable connector
+  // notification before Home's deadline. Only request fresh status.
+  const refresh=await next()
+  assert.deepEqual(refresh.slice(2),['TriggerMessage',{requestedMessage:'StatusNotification',connectorId:1}])
+  send([3,refresh[1],{status:'Accepted'}])
+  await call('Heartbeat',{})
+  assert.equal(p.connection.station.read().pending,'stop')
+  assert.equal(p.connection.station.read().status,'Unknown')
+  assert.ok(h.messages.includes('Session stop confirmed.'))
   await status('Finishing')
   await stop
   assert.deepEqual(await tile.read(),[false,false])

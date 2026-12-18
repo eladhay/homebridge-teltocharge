@@ -4,9 +4,9 @@
 
 Check charging status and request a session start or stop from one Apple Home accessory. On supported firmware, [native plug and charge](docs/INSTALL.md#native-plug-and-charge) lets a driver plug in without a card or a Home tap. The car keeps its own schedule and battery target. No XPENG account, Bluetooth adapter or separate HOOBS box is required by the plugin.
 
-**Private preview · 0.1.0-preview.7** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
+**Private preview · 0.1.0-preview.8** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
 
-The demo works offline. On a physical EVC121, Apple Home showed On during a car-initiated charge. Homebridge also returned to Off after the car stopped. With no-authorization mode 1, a paired Home Start returned `NotSupported` in both `Preparing` and `Finishing`. No transaction ID was received for Stop. Test manual control and overnight charging separately. The demo needs no change to the real charger.
+The demo works offline. On a physical EVC121, Apple Home showed On during a car-initiated charge. Homebridge also returned to Off after the car stopped. With no-authorization mode 1, a paired Home Start returned `NotSupported` in both `Preparing` and `Finishing`. In [Default ID mode 2](docs/INSTALL.md#supervised-default-id-trial) a paired Home Start opened a confirmed session while the vehicle paused. Test manual control and overnight charging separately. The demo needs no change to the real charger.
 
 ## Try it in a browser
 
