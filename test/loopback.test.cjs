@@ -194,3 +194,53 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   assert.equal(permissive.launch(inspect).connection,undefined)
   changed.close(); permissive.close()
 })
+
+test('Native mode uses a short-lived private permit once, over TLS, then admits a local plug', {timeout:18000},async t=>{
+  const {tmp,dir,password,passwordHash,serial,identity,ca}=credentials(t)
+  const port=await freePort()
+  const config={mode:'manual',bindAddress:'127.0.0.1',port}
+  const key='PlugAndChargeNoAuth'
+  const file=join(dir,'connection.json'),permit=join(dir,'enable-no-auth.json')
+  fs.writeFileSync(file,JSON.stringify({...config,serial,identity,passwordHash,nativeNoAuth:true}),{mode:0o600})
+  const messages=[],record=msg=>messages.push(msg)
+  const {readBinding,openServer}=require(join(process.env.TELTO_PACKAGE || join(__dirname,'..'),'lib','server.js'))
+  const server=openServer(readBinding(tmp,config),()=>{},{info:record,warn:record,error:record})
+  t.after(server.close)
+  await server.ready
+  const b=server.station
+  const data={created:Date.now(),serial,identity,key,from:'0',to:'1'}
+  for(const invalid of [{serial:'OTHER'},{identity:'Other'},{created:Date.now()-301000},{key:'Other'},{to:'0'}]){
+    fs.writeFileSync(permit,JSON.stringify({...data,...invalid}),{mode:0o600})
+    assert.equal(readBinding(tmp,config).consumeNativePermit('0'),false)
+  }
+  fs.writeFileSync(permit,JSON.stringify(data),{mode:0o600})
+  const ws=new WebSocket('wss://127.0.0.1:'+port+'/ocpp/'+identity,'ocpp1.6',{ca,auth:identity+':'+password})
+  t.after(()=>ws.terminate())
+  await once(ws,'open')
+  const next=async()=>JSON.parse((await once(ws,'message',{signal:AbortSignal.timeout(4200)}))[0])
+  const send=frame=>ws.send(JSON.stringify(frame))
+  send([2,'boot','BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',chargePointSerialNumber:serial}])
+  assert.equal((await next())[2].status,'Accepted')
+  send([2,'ready','StatusNotification',{connectorId:1,status:'Preparing',errorCode:'NoError'}])
+  assert.deepEqual(await next(),[3,'ready',{}])
+  const first=await next()
+  assert.deepEqual(first.slice(2),['GetConfiguration',{key:[key]}])
+  send([3,first[1],{configurationKey:[{key,readonly:false,value:'0'}]}])
+  const change=await next()
+  assert.deepEqual(change.slice(2),['ChangeConfiguration',{key,value:'1'}])
+  assert.equal(fs.existsSync(permit),false)
+  assert.equal(fs.existsSync(join(dir,'native-permit-used.json')),true)
+  send([3,change[1],{status:'Accepted'}])
+  const check=await next()
+  assert.deepEqual(check.slice(2),first.slice(2))
+  assert.equal(b.plugAndCharge,false)
+  send([3,check[1],{configurationKey:[{key,readonly:false,value:'1'}]}])
+  send([2,'auto','StartTransaction',{connectorId:1,idTag:'AUTO',timestamp:new Date().toISOString(),meterStart:0}])
+  assert.equal((await next())[2].idTagInfo.status,'Accepted')
+  assert.equal(b.read().canStop,true)
+  assert.equal(messages.some(line=>line.includes('AUTO')),false)
+  fs.writeFileSync(permit,JSON.stringify(data),{mode:0o600})
+  assert.equal(readBinding(tmp,config).consumeNativePermit('0'),false)
+  ws.close()
+  await once(ws,'close')
+})

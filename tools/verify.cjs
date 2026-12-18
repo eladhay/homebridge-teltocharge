@@ -15,7 +15,7 @@ const schema = require('../config.schema.json')
 const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge')
 const allow = [
   'package.json', 'config.schema.json', 'index.js', 'README.md', 'demo/TeltoCharge.html',
-  'lib/server.js', 'lib/simulator.js', 'lib/station.js',
+  'lib/server.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
   'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md',
   'docs/images/preview.png','docs/images/charging.png'
 ]

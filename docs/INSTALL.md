@@ -6,7 +6,7 @@ The first target is a Mac mini running Homebridge 2.5.1. The charger initiates t
 
 1. Try the [standalone demo](../demo/TeltoCharge.html). No Homebridge installation is required.
 2. For a developer check, follow [Development](../DEVELOPMENT.md). Run `npm run check`. It exercises Homebridge discovery and accessory handlers in a temporary environment. It uses no live config or pairing.
-3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.1.tgz`. The tarball includes its WebSocket dependency.
+3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.4.tgz`. The tarball includes its WebSocket dependency.
 4. Add the following platform entry to the lab instance's `platforms` array. Use a separate bridge identity for lab tests. Start that instance. The demo outlet starts ready and reacts to both switch directions. The browser demo is independent and lets you select more sample states.
 
 ```json
@@ -63,13 +63,13 @@ In Plugin Config set **Connection**, **Bridge IPv4 address** and **Secure OCPP p
 ### First supervised check
 
 1. Use `inspect` with the car unplugged. Start the isolated child bridge only after approval. Keep the station disconnected until the secure listener is ready. Nothing in the plugin enables OCPP on the charger.
-2. The intended server base URL is `wss://<trusted-host>:<port>/ocpp/`. The charger must append the case-sensitive identity, use it as the Basic username, and negotiate `ocpp1.6`. The plugin expects one authenticated connection and a matching BootNotification. Exact firmware behavior needs verification.
+2. The tested server base URL is `wss://<trusted-host>:<port>/ocpp/`. The charger must append the case-sensitive identity, use it as the Basic username, and negotiate `ocpp1.6`. The plugin expects one authenticated connection and a matching BootNotification. Verify this behavior separately on other firmware.
 3. Confirm the identity check and look for `Inspection · connector 1 · Available` in the isolated bridge log. Compare it with the official app and the disconnected cable. Home shows Off in both Available and Preparing. Its switch alone cannot confirm the cable state. Generic model strings, a missing or mismatched serial, and unrecognized vendor names prevent verification. If the format differs, stop and review a sanitized example.
 4. Restore the original OCPP setting before connecting a vehicle. Confirm the prior app behavior. If anything is unclear, leave the bridge in `off`.
 
 ### Physical controls require a separate test
 
-Manual control needs `manual` in both places. The enabled setting allows Home users and automations to operate a real charger. An empty authorization list permits only a fresh, explicit Home request. An existing plug-and-charge mode may require a verified local tag. Adding an allowed tag can authorize charging without a Home request. This plugin never sets `PlugAndChargeNoAuth`. Do not assume the original behavior survives enabling OCPP. See [Teltonika’s discussion of plug-in authorization](https://community.teltonika.lt/t/no-plug-and-chagre-function-with-ocpp-problems-with-authorisation-in-remote-connection/12555).
+Manual control needs `manual` in both places. The enabled setting allows Home users and automations to operate a real charger. An empty authorization list permits only a fresh, explicit Home request. An existing plug-and-charge mode may require a verified local tag. Adding an allowed tag can authorize charging without a Home request. Without a separate one-use local permit this plugin never changes the native setting. Do not assume the original behavior survives enabling OCPP. See [Teltonika’s discussion of plug-in authorization](https://community.teltonika.lt/t/no-plug-and-chagre-function-with-ocpp-problems-with-authorisation-in-remote-connection/12555).
 
 Check a supervised start, car-side wait, charge, stop and restart without unplugging. Compare Home with the car and charger after each step, including power readings. Verify that charging does not begin early when the car is waiting. Test what happens if the bridge is unavailable before relying on an overnight session. Verify the expected current limit independently. Schedule and electrical settings are outside this plugin.
 
@@ -78,3 +78,15 @@ Home requests wait up to 6.5 seconds. If the station already accepted a start, t
 ## Roll back
 
 First confirm the actual charging state independently and finish any needed stop using the manufacturer’s controls. Unplug once safe. Restore the wallbox’s previous OCPP and authorization settings in the original app before withdrawing the server. Verify the restored settings and ordinary behavior. Return the plugin to `off` in the isolated bridge and restart only that bridge with approval. Preserve prior pairings and the rollback backup until the original workflow has been checked.
+
+## Native plug and charge
+
+The station can grant access to anyone with physical use of the cable. This can allow immediate power draw and recovery after a power cut. [Teltonika documents mode 1 as no authorization](https://wiki.teltonika-energy.com/images/1/13/Release_note_FW_1.11.6.pdf#page=4). The vehicle still controls its own schedule. Obtain approval for this charger-wide change and verify a fallback first.
+
+Use manual mode with empty allowedTags. In the private connection file set nativeNoAuth to true to check PlugAndChargeNoAuth after authenticated boot. An existing value of 1 enables charger-originated sessions. The flag alone does not write to the charger.
+
+To commission a verified writable value of 0, a host administrator can place a single-use enable-no-auth.json file beside the binding. It requires the same ownership and permissions as the binding. Its exact fields are key (PlugAndChargeNoAuth), from (string 0), to (string 1), identity and serial matching the binding, and created (Unix milliseconds). It expires in five minutes. When the connector is fresh and available or preparing, the server consumes the permit as native-permit-used.json before sending one ChangeConfiguration. It checks the value again. No reset or automatic write retry is issued. A reboot-required result needs separate assessment. Check the actual charger before assuming a session is active.
+
+The station initiates plug-in transactions. The server never sends an automatic Start. A locally confirmed stop suppresses another unsolicited session on the same cable until an observed unplug and replug, or explicit Home start. This latch is in memory. Test restart behavior separately. Turning off the plugin cannot reverse a device setting. For rollback, return OCPP to its original off state and restore the recorded original key using an authorized charger management tool if reverting the persistent setting is needed.
+
+A station already plugged in during the mode change may report Finishing with no open session. In verified native mode a paired Home tap can request a new session from a fresh Finishing state. [Teltonika describes firmware support for this sequence](https://community.teltonika.lt/t/re-starting-charging-via-ocpp-fails/13750). The request never runs automatically. Confirm the session, the vehicle schedule and the actual charging indication independently. An inactive tile does not establish the battery level.

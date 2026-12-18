@@ -10,6 +10,8 @@ This private preview is for a single charger on a trusted network. Use the offli
 - Keep `connection.json`, `key.pem` and `cert.pem` outside the repository, in the service account’s private `teltocharge` directory under Homebridge storage. Use mode `0700` on that directory and `0600` on each file. Treat password hashes and authorization tags as sensitive. Use a unique, randomly generated credential.
 - Record the current charger settings and a way back before enabling OCPP. Verify plug-in authorization, vehicle scheduling, current limits and behavior when Homebridge is unavailable. Preserve the charger’s own protections.
 
+Native plug and charge allows anyone at the cable to charge on this verified station. The one-use setup permit can change its persistent authorization mode. Check the value by readback, keep the permit files private, and review backup access. Home control still requires an authenticated HAP session.
+
 ## Uncertain behavior
 
 If a command times out or Home loses contact, check the car and charger directly before another action. Closing Homebridge or turning off the plugin cannot confirm that power delivery stopped. Use the manufacturer's controls if necessary.

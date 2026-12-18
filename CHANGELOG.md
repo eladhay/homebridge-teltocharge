@@ -1,5 +1,14 @@
 # Changes
 
+## 0.1.0-preview.4
+
+- Allows an explicit paired Start request after a fresh Finishing report when native mode is confirmed and no open transaction is known. Adds simulator coverage for faults, stale state, blocked duplicate sessions and the first manual request after commissioning.
+
+## 0.1.0-preview.3
+
+- Adds verified native plug and charge on supported TeltoCharge firmware, with an optional single-use local permit for the no-authorization setting.
+- Allows charger-originated sessions on the verified connector and prevents an immediate repeat after Stop during the same cable session.
+
 ## 0.1.0-preview.2
 
 - Shows fresh paused reports as inactive when no session is confirmed and requires a verified transaction for Stop.
