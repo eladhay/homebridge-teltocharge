@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.0-preview.13 · Private preview
+
+- Keeps the setup worker inactive on the HOOBS 5.1.8 integration. The guide opens the bridge fields without requesting private setup data.
+- Displays the mode reported by the HOOBS form. The Mac client can save the previous values if you save immediately. Wait one second after editing, verify the mode and reopen the form after saving. The host version mismatch remains open.
+
 ## 0.1.0-preview.12 · Private preview
 
 - Adds an in-editor save review. The plugin checks for stale settings and missing child metadata immediately before the host save and verifies the saved result. An uncertain save requires reopening the editor. Use only one editor at a time.

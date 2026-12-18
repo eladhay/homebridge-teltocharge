@@ -6,7 +6,9 @@ The terminal guide handles private credentials and permissions. The client manag
 
 <img src="images/setup-hoobs.png" alt="TeltoCharge setup guide for the HOOBS lab, with terminal demo and bridge form steps" width="660">
 
-The screenshot shows the plugin rendered with the extracted HOOBS page builder and browser library, a simulated parent window and example data. This test stops at the request to open the form. A real client, pairing, hub installation and physical charging remain unverified.
+The screenshot uses sample data. We tested the settings components from the 5.1.8 Mac client, its form and the 5.1.8 server’s page builder with a simulated hub. The form restored all four fields after a simulated save. An authenticated client connected to a real hub, pairing and physical charging still need testing.
+
+**Wait before saving.** The Mac client collects edits for 250 milliseconds. In the lab an immediate save kept the previous values. Wait at least one second after your last edit and check that **Form reports** shows the intended mode. This message describes the form in memory. Save, reopen settings and check the name, mode, address and exact port. The client may use a slider for the port. If a value differs, stop and correct it before connecting a station. Never rely on a mode change until the restarted bridge confirms it.
 
 ## Start with the demo
 
@@ -16,7 +18,7 @@ From the reviewed plugin package directory, run this in a private interactive te
 node tools/hoobs-setup.cjs
 ```
 
-Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port and requires no storage path. To try an Apple Home outlet on an isolated installation, select **demo** in the HOOBS form. It has a separate identity.
+Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port and requires no storage path. To try an Apple Home outlet on an isolated installation, select **demo** in the HOOBS form. It has a separate identity. Wait for **Form reports demo**, save, check the dedicated bridge restarts and verify the saved values when you reopen the form.
 
 ## Prepare a dedicated bridge
 

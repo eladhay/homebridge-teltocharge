@@ -638,12 +638,21 @@
       <p class="hint">Use the bridge form for the name, mode, address and port. Keep passwords and keys private.</p>
       ${msg('HOOBS 5.1.8 includes an older Homebridge version than this plugin supports. Use a virtual car in a separate lab. Keep your real charger on its working setup.','attention')}
       ${box('<h3>1 · Try a virtual car</h3><p>From the plugin folder, run the guide in a private terminal and choose <b>demo</b>.</p><div class="copyLine"><code>node tools/hoobs-setup.cjs</code></div><small>The terminal demo uses no charger, port or saved profile.</small>','panel')}
-      ${box('<h3>2 · Show the outlet</h3><p>In the bridge form, choose <b>Connection → demo</b>, name the outlet and save. Check that the dedicated bridge restarts.</p>'+
+      ${box('<h3>2 · Show the outlet</h3><p>Choose <b>Connection → demo</b> and name the outlet. Wait at least one second after your last edit. Check the mode below, save, then reopen the form to confirm all four fields.</p>'+
+        '<p><strong id="tc-form-mode" role="status">Waiting for the bridge form.</strong></p>'+
         actions(button('hoobs-form','Show bridge fields →','primary')))}
       ${msg('If no form appears, open the plugin’s advanced settings and set mode to demo. See docs/HOOBS.md in the package.')}
       <details><summary>Connection and recovery</summary>
       <p>For a compatible host, follow the HOOBS guide before enabling OCPP. Back up the bridge and unplug the car first. Inspect denies charging.</p>
       <p>If you need to restore an installation, verify the original authorization mode and OCPP settings on the charger before switching the bridge off.</p></details>`
+    // The 5.1.8 client delays the form update. Its notification reflects
+    // the form buffer only. Never display arbitrary values from the event.
+    host.addEventListener('configChanged',event=>{
+      const data=event.data
+      const mode=Array.isArray(data)&&data.length===1?data[0]?.mode:null
+      $('form-mode').textContent=['off','demo','inspect','manual'].includes(mode)
+        ?'Form reports '+mode+'.':'Check the mode in the bridge form.'
+    })
     document.querySelector('#tc [data-action="hoobs-form"]').addEventListener('click',()=>host.showSchemaForm())
   }
   async function start(){

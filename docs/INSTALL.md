@@ -22,7 +22,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.12.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.13.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -30,7 +30,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.12.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.13.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -50,7 +50,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.12.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.13.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -79,7 +79,7 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 
 | Observation | What to check |
 | --- | --- |
-| Plugin Config is missing or blank | Check the installed preview version, Homebridge UI support, authentication and whether the package includes the custom UI files. The fallback schema exposes only four settings. It cannot issue credentials. |
+| Plugin Config is missing or blank | Check the installed preview version, Homebridge UI support, authentication and whether the package includes the custom UI files. Homebridge UI 5.30.2 supplies the runtime markers used by the wizard. Do not set them manually. The fallback schema exposes only four settings and cannot issue credentials. |
 | No private IPv4 address | Verify the physical connection on the server. Choose a stable LAN address on the charger subnet. A loopback address works only for tests. |
 | No recent report | Compare child mode, address and port against the private profile. Save and start the child. Check permissions, certificate dates, OpenSSL availability and the child log. |
 | Listener unavailable | Check whether the selected address still belongs to the server or another service is using the port. Restore the original address when possible. Do not bypass certificate checks. |

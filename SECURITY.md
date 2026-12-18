@@ -18,6 +18,8 @@ Use the authenticated Homebridge UI over HTTPS or locally on the server. Any adm
 
 Treat the entire private directory and its backups as sensitive. It may contain numbered certificate sets, one previous credential set, a station-bound session record, live status, a mode rollback reference and one-use requests. Keep them together. The wizard returns the generated password once and clears its view after five minutes. A password manager, download folder or clipboard is outside that control.
 
+HOOBS 5.1.8 logs custom UI messages. Keep credentials in the private terminal workflow. The embedded guide only opens the bridge form and shows the mode the client reports. Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `UIX_PLUGIN_NAME`), the helper advertises a static page and exits before registering any private routes. The markers select a host integration. Authentication remains the host’s responsibility.
+
 Certificate creation uses a temporary owner-only directory inside bridge storage. The one-use issuer key is encrypted with a random passphrase delivered to OpenSSL through a pipe. The wizard removes the workspace on success or error. After an abrupt process termination a private signing directory may remain. Treat it as sensitive because it can contain the server key. Keep it out of support requests.
 
 Profile writes and device requests take effect independently of the platform save. The bridge rechecks its profile before accepting new sessions. A mismatch disables new starts and authorizations. Restart the child to load new settings. State recovery never restores a pending command. A Stop still needs a known session and an authenticated Home request. See [recovery procedures](docs/INSTALL.md#recover-a-session).

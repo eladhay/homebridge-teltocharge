@@ -4,7 +4,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.12** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.13** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
 
 **Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -130,9 +130,9 @@ After a reconnect or child restart, the plugin only recovers a previously issued
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
 | EVC121 firmware 1.16.6 · preview.8 | The driver verified power, Stop and restart from paired Home using Default ID. | Cable already attached and car timer disabled. Mode 1 showed car-initiated charging but refused remote Start and gave no usable session ID in that trial. |
-| Homebridge 2.5.1 · preview.12 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
-| Homebridge UI 5.30.2 · preview.12 | Real page builder, browser and plugin UI server tested in isolation, including mobile widths and dark mode. | The browser test uses a simulated parent and sample reports. |
-| HOOBS 5.1.8 · preview.12 lab | Extracted server code on macOS, Homebridge 1.8.4, HAP 0.11.19, demo commands, cache restore, terminal guide and embedded help with a simulated parent. | Unsupported versions. No running hub, real client, native Matter or network publication. |
+| Homebridge 2.5.1 · preview.13 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
+| Homebridge UI 5.30.2 · preview.13 | Real page builder, browser and plugin UI server tested in isolation, including mobile widths and dark mode. | The browser test uses a simulated parent and sample reports. |
+| HOOBS 5.1.8 · preview.13 lab | Extracted server code and Mac client settings components, simulated form save and reopen, terminal guide, demo commands and cache restore. | Unsupported host versions. [Wait before saving](docs/HOOBS.md) and check the saved form. No signed-in hub, network publication, native Matter or live charging test. |
 
 A fresh plug-in, scheduled wake, actual backend outage, recovery on the wallbox and physical power loss remain unverified on this build. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
 

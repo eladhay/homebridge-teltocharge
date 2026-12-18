@@ -89,6 +89,16 @@ test('The embedded HOOBS guide opens the form without reading settings or sendin
   assert.deepEqual(calls,[])
   element('#tc [data-action="hoobs-form"]').click()
   assert.deepEqual(calls,['show'])
+  assert.match(element('tc-view').innerHTML,/one second/)
+  const status=element('tc-form-mode')
+  for(const mode of ['off','demo','inspect','manual']){
+    host.configChanged({data:[{mode,name:'Do not show me'}]})
+    assert.equal(status.textContent,'Form reports '+mode+'.')
+  }
+  for(const data of [null,[],[{mode:'manual'},{mode:'demo'}],[{mode:'<b>demo</b>'}],[{mode:['demo']}]])
+    host.configChanged({data})
+  assert.equal(status.textContent,'Check the mode in the bridge form.')
+  assert.deepEqual(calls,['show'])
 })
 
 test('The editor preserves child settings and prevents a stale or unconfirmed manual activation',()=>{
@@ -142,12 +152,41 @@ test('The editor renders only reported booleans and keeps offline behavior unkno
   assert.doesNotMatch(report,/invalid/)
 })
 
+test('A host without the Homebridge UI runtime gets only the static page and no private worker',async t=>{
+  const temp=fs.mkdtempSync(join(tmpdir(),'telto-static-'))
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}))
+  const config=join(temp,'config.json')
+  fs.writeFileSync(config,JSON.stringify({platforms:[{platform:'config',auth:'form'}]}))
+  for(const extra of [{},{UIX_BASE_PATH:temp},{UIX_PLUGIN_NAME:'Config'}]){
+    const child=fork(join(root,'homebridge-ui/server.js'),[],{stdio:['ignore','pipe','pipe','ipc'],cwd:temp,
+      execArgv:[],env:{PATH:process.env.PATH,HOME:temp,TMPDIR:temp,...extra,
+        HOMEBRIDGE_STORAGE_PATH:temp,HOMEBRIDGE_CONFIG_PATH:config,HOMEBRIDGE_UI_VERSION:'5.1.8'}})
+    let output=''
+    const messages=[]
+    for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{output+=chunk})
+    child.on('message',msg=>messages.push(msg))
+    const signal=AbortSignal.timeout(6000)
+    try{
+      const ready=once(child,'message',{signal})
+      const ended=once(child,'exit',{signal})
+      ended.catch(()=>{})
+      assert.deepEqual((await ready)[0],{action:'ready',payload:{server:false}})
+      assert.deepEqual(await ended,[0,null])
+      assert.equal(messages.length,1)
+      assert.equal(output,'')
+      assert.deepEqual(fs.readdirSync(temp),['config.json'])
+    }finally{
+      if(child.connected)child.disconnect()
+    }
+  }
+})
+
 test('Real UI child handshake and private routes use disposable Homebridge storage',async t=>{
   const temp=fs.mkdtempSync(join(tmpdir(),'telto-ui-'))
   const config=join(temp,'config.json')
   fs.writeFileSync(config,JSON.stringify({bridge:{pin:'SECRET-ONLY'},platforms:[{platform:'config',auth:'form'}]}))
   const child=fork(join(root,'homebridge-ui/server.js'),[],{stdio:['ignore','pipe','pipe','ipc'],cwd:temp,
-    execArgv:[],env:{PATH:process.env.PATH,HOME:temp,TMPDIR:temp,
+    execArgv:[],env:{PATH:process.env.PATH,HOME:temp,TMPDIR:temp,UIX_BASE_PATH:temp,UIX_PLUGIN_NAME:'Config',
       HOMEBRIDGE_STORAGE_PATH:temp,HOMEBRIDGE_CONFIG_PATH:config,HOMEBRIDGE_UI_VERSION:'5.30.2'}})
   t.after(()=>{
     child.stdout.destroy()
