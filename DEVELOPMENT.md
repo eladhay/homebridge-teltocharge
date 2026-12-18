@@ -48,7 +48,7 @@ node tools/check-editor.cjs
 node tools/check-editor.cjs /path/to/empty-preview-directory
 ```
 
-The second command also captures the real editor with synthetic state. Inspect the nine PNG files before copying them into `docs/images`. The test uses the installed UI page builder and browser library, a synthetic parent window, a temporary profile and a mock network interface. Browser requests are intercepted locally. It checks the public PEM download, private data isolation, editor flow, automatic status refresh, stale changes and mobile widths. It does not administer a running Homebridge instance. The browser pass is separate from the GitHub matrix.
+The second command also captures the real editor with synthetic state. Inspect the ten Homebridge PNG files before copying them into `docs/images`. The test uses the installed UI page builder and browser library, a synthetic parent window, a temporary profile and a mock network interface. Browser requests are intercepted locally. It checks the public PEM download, private data isolation, editor flow, automatic status refresh, stale changes and mobile widths. It does not administer a running Homebridge instance. The browser pass is separate from the GitHub matrix.
 
 ## Recovery tests
 

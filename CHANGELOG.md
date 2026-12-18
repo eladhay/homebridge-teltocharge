@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.0-preview.12 · Private preview
+
+- Adds an in-editor save review. The plugin checks for stale settings and missing child metadata immediately before the host save and verifies the saved result. An uncertain save requires reopening the editor. Use only one editor at a time.
+- Tests cancellation, renaming, a concurrent child edit, lost responses and reopening the saved settings.
+
 ## 0.1.0-preview.11 · Private preview
 
 - Routes the HOOBS 5.1.8 embedded settings page to a read-only demo guide. It requests the bridge form without reading or changing the user’s settings.

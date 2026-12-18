@@ -18,7 +18,7 @@ const storage=fs.mkdtempSync(join(tmpdir(),'telto-example-'))
 const config=join(storage,'config.json')
 const target=process.argv[2]&&resolve(process.argv[2])
 const ip='192.168.42.15'
-let blocks=[], staged, enabled=false,secret
+let blocks=[], staged, enabled=false,secret,saves=0
 const save=()=>fs.writeFileSync(config,JSON.stringify({platforms:[{platform:'config',auth:'form'},...blocks]}),{mode:0o600})
 const setup=createSetup(storage,{networkInterfaces:()=>({test:[{address:ip,netmask:'255.255.255.0',internal:false}]})})
 const routes=createOnboarding(storage,config,setup)
@@ -43,10 +43,16 @@ async function verify(browser){
     let data
     switch(m.action){
       case 'user.lightingMode':data=theme.mode;break
-      case 'config.get':data=blocks;break
+      case 'config.get':data=staged??blocks;break
       case 'config.update':
-        staged=[Object.assign({},blocks[0],m.pluginConfig[0])]
+        staged=[Object.assign({},blocks[0],m.pluginConfig[0],{platform:'TeltoCharge'})]
         data=staged;break
+      case 'config.save':
+        blocks=staged
+        saves++
+        save()
+        data=blocks
+        break
       case 'button.save.enabled':enabled=true;break
       case 'button.save.disabled':enabled=false;break
       case 'request':
@@ -80,7 +86,7 @@ async function verify(browser){
     await btn(id).click()
     await el('#tc-view:not([aria-busy=true])').waitFor()
   }
-  const reload=async()=>{await page.goto('https://bridge.invalid/');await el('#tc h1,#tc h2').first().waitFor()}
+  const reload=async()=>{staged=undefined;await page.goto('https://bridge.invalid/');await el('#tc h1,#tc h2').first().waitFor()}
   async function capture(id){
     const body=el('#tc')
     assert.ok(await body.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'horizontal overflow in '+id)
@@ -113,12 +119,22 @@ async function verify(browser){
     await click('download')
     const cert=await download
     assert.equal(fs.readFileSync(await cert.path(),'utf8').trim(),setup.root().trim())
+    await click('stage-current');await click('commit')
+    assert.equal(saves,0)
+    assert.equal(staged,undefined)
+    await click('back-review')
+    assert.equal(await el('#tc-secret').inputValue(),secret)
     await click('forget');await click('stage-current')
-    assert.equal(enabled,true)
-    assert.equal(staged[0].mode,'inspect')
-    assert.ok(!JSON.stringify(staged).includes(secret))
-    assert.ok(!JSON.stringify(staged).includes('SAMPLE-TEST-000'))
-    blocks=staged;blocks[0]._bridge={username:'02:01:02:03:04:05',port:51931};save()
+    await capture('save')
+    assert.equal(enabled,false)
+    assert.equal(saves,0)
+    await click('commit')
+    assert.match(await el('#tc h2').innerText(),/settings verified/)
+    assert.equal(saves,1)
+    assert.equal(blocks[0].mode,'inspect')
+    assert.ok(!JSON.stringify(blocks).includes(secret))
+    assert.ok(!JSON.stringify(blocks).includes('SAMPLE-TEST-000'))
+    blocks[0]._bridge={username:'02:01:02:03:04:05',port:51931};save()
     const report=(v='1',connector='Available')=>bridgeFiles(join(storage,'teltocharge'),setup.state().revision).publishStatus({
       listening:true,authenticated:true,identified:true,connector,connectorAt:Date.now(),nativeActive:setup.state().nativeNoAuth,
       offlineSettings:{LocalAuthorizeOffline:true,AllowOfflineTxForUnknownId:false,LocalAuthListEnabled:false,
@@ -141,10 +157,15 @@ async function verify(browser){
     report()
     await click('step-5');await check('home');await check('card')
     await check('unplugged');await check('agree');await click('configure')
-    assert.equal(staged[0].mode,'manual')
-    assert.equal(staged[0]._bridge.username,blocks[0]._bridge.username)
+    assert.equal(blocks[0].mode,'inspect')
+    assert.equal(saves,1)
+    await click('commit')
+    assert.match(await el('#tc h2').innerText(),/settings verified/)
+    assert.equal(saves,2)
+    assert.equal(blocks[0].mode,'manual')
+    assert.equal(blocks[0]._bridge.port,51931)
     assert.equal(setup.state().nativeNoAuth,true)
-    blocks=staged;save();report()
+    report()
     await reload();await click('step-5');await capture('access')
     await check('consent');await click('native-2')
     assert.equal(routes['/state']().queued.to,'2')
@@ -162,6 +183,22 @@ async function verify(browser){
       assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'mobile overflow '+id)
     }
     await click('step-1')
+    await fill('name','A cancelled name');await click('stage-current')
+    await reload();await click('step-1')
+    assert.notEqual(await el('#tc-name').inputValue(),'A cancelled name')
+    assert.equal(saves,2)
+    await fill('name','Lab Charger');await click('stage-current');await click('commit')
+    assert.equal(saves,3)
+    await reload();await click('step-1')
+    assert.equal(await el('#tc-name').inputValue(),'Lab Charger')
+    await click('stage-current')
+    blocks[0]._bridge.name='Child edited elsewhere'
+    save()
+    await click('commit')
+    assert.ok(await el('#tc-note.issue').isVisible())
+    assert.equal(saves,3)
+    assert.equal(blocks[0]._bridge.name,'Child edited elsewhere')
+    await reload();await click('step-1')
     blocks[0].name='Changed elsewhere'
     save()
     await click('stage-current')

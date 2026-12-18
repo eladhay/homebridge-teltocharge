@@ -85,6 +85,21 @@ test('Onboarding requires a valid host, a single platform, UI login and current 
   assert.deepEqual(fs.readdirSync(storage),['config.json'])
 })
 
+test('An editor can confirm protected fields after a save without receiving child credentials',t=>{
+  const {state,writeHost}=fixture(t)
+  const before=state()
+  assert.match(before.protectedRevision,/^[a-f0-9]{64}$/)
+  writeHost(ui,{...plugin,name:'Renamed',mode:'manual',port:9543,bindAddress:'192.168.31.16'})
+  const after=state()
+  assert.notEqual(after.hostRevision,before.hostRevision)
+  assert.equal(after.protectedRevision,before.protectedRevision)
+  for(const edit of [{_bridge:{...child,port:51910}},{_bridge:undefined},{custom:true}]){
+    writeHost(ui,{...plugin,...edit})
+    assert.notEqual(state().protectedRevision,before.protectedRevision)
+    checkPrivate(state())
+  }
+})
+
 test('Provision gives the password once, preserves host settings and keeps the initial grant at inspection',t=>{
   const {api,call,state,host,binding,storage,writeHost,publish}=fixture(t)
   const before=fs.readFileSync(host)

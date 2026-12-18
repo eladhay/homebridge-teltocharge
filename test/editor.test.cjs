@@ -7,7 +7,54 @@ const {tmpdir}=require('node:os')
 const {fork}=require('node:child_process')
 const {once}=require('node:events')
 const root=process.env.TELTO_PACKAGE||join(__dirname,'..')
-const {build,blocks,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor}=require(join(root,'homebridge-ui/public/editor.js'))
+const {build,blocks,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor,saveReviewed}=require(join(root,'homebridge-ui/public/editor.js'))
+
+test('Save compares both snapshots again and preserves the exact child through the host round trip',async()=>{
+  const original=[{platform:'homebridge-teltocharge.TeltoCharge',name:'Original',mode:'off',
+    _bridge:{username:'02:11:22:33:44:55',port:51444,env:{TEST:'fixture'}},extra:{custom:4}}]
+  const changed=build(original,{},'demo','New label')
+  for(const fault of ['before','during','drop','alter','extra','modal','disk','reply','none']){
+    const stored=structuredClone(original)
+    let modal=structuredClone(original),saves=0,checks=0
+    const stage={
+      disableSaveButton(){},
+      getPluginConfig:async()=>modal,
+      updatePluginConfig:async data=>{
+        modal=data
+        modal[0].platform='TeltoCharge'
+        if(fault==='drop')delete modal[0]._bridge
+        if(fault==='alter')modal[0]._bridge.port++
+        if(fault==='extra')delete modal[0].extra
+        return modal
+      },
+      savePluginConfig:async()=>{
+        saves++
+        if(fault==='reply')throw Error('server response lost')
+        stored[0]=structuredClone(modal[0])
+        if(fault==='disk')stored[0]._bridge.port++
+      }
+    }
+    if(fault==='modal')modal[0].name='Changed by another editor'
+    const validate=async()=>{
+      checks++
+      if(fault==='before'||(fault==='during'&&checks===2))throw Error('STALE')
+    }
+    const run=()=>saveReviewed(stage,original,changed,validate,async()=>assert.deepEqual(stored,modal))
+    if(fault==='none'){
+      await run()
+      assert.deepEqual(stored,[{...original[0],platform:'TeltoCharge',mode:'demo',name:'New label'}])
+      assert.equal(saves,1)
+      assert.equal(checks,2)
+    }else if(['reply','disk'].includes(fault)){
+      await assert.rejects(run,/SAVE_UNCERTAIN/)
+      assert.equal(saves,1)
+    }else{
+      await assert.rejects(run,/STALE|LOCKED/)
+      assert.equal(saves,0)
+      assert.deepEqual(stored,original)
+    }
+  }
+})
 
 test('Only the dedicated HOOBS embed uses the read-only setup path',()=>{
   const path='/ui/plugin-utils/homebridge-teltocharge/index.html'

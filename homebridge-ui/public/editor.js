@@ -84,7 +84,37 @@
       host.plugin.globalInstall===false&&host.serverEnv?.formAuth===undefined&&
       typeof host.showSchemaForm==='function'&&typeof host.disableSaveButton==='undefined'
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor};return}
+  // Homebridge replaces the entire plugin block. Keep the review local and
+  // use the supported update/save pair only after the owner's final click.
+  // The API offers no atomic compare-and-swap across simultaneous editors.
+  async function saveReviewed(host,original,changed,validate,readBack) {
+    if(typeof host.savePluginConfig!=='function'||typeof host.disableSaveButton!=='function')failure('HOST')
+    const current=blocks(await limit(host.getPluginConfig()))
+    if(JSON.stringify(original)!==JSON.stringify(current))failure('STALE')
+    await validate()
+    const canonical=data=>JSON.stringify(blocks(data).map(x=>({...x,platform:'TeltoCharge'})))
+    const expected=canonical(changed)
+    const response=await limit(host.updatePluginConfig(JSON.parse(JSON.stringify(changed))))
+    const actual=Array.isArray(response)?response:await limit(host.getPluginConfig())
+    if(canonical(actual)!==expected)failure('LOCKED')
+    if(canonical(await limit(host.getPluginConfig()))!==expected)failure('LOCKED')
+    await validate()
+    try{
+      await limit(host.savePluginConfig())
+      await readBack()
+    }catch{failure('SAVE_UNCERTAIN')}
+  }
+  async function checkHostSnapshot(config,state) {
+    if(Boolean(config[0]?._bridge?.username)!==state.child)failure('STALE')
+    // Web Crypto is available in secure contexts and on localhost.
+    if(window.crypto?.subtle){
+      const data=new TextEncoder().encode(JSON.stringify(config))
+      const hash=await window.crypto.subtle.digest('SHA-256',data)
+      if(Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')!==state.hostRevision)
+        failure('STALE')
+    }
+  }
+  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor,saveReviewed};return}
 
   const host=window.homebridge
   const $=id=>document.getElementById('tc-'+id)
@@ -126,7 +156,8 @@
     CHECK_MODE:'Refresh Checks and confirm a writable mode. A second change requires a new connection.',
     COPY:'Select the displayed text and copy it manually. Your browser blocked automatic copying.',
     TIMEOUT:'Homebridge has not answered. Close and reopen Plugin Config to check what changed before retrying.',
-    SAVING:'This change is staged. Use Save in Homebridge, then reopen the editor.',
+    SAVING:'Review the staged settings before continuing.',
+    SAVE_UNCERTAIN:'Homebridge could not confirm the saved settings. Close this window, check the child and reopen Plugin Config before trying again. No automatic retry was sent.',
     LOCKED:'Close and reopen the editor to review this change.',
     CORRECTION_LOCKED:'Correcting the charger identity is limited to a new inspection before enabling controls.'
   }
@@ -137,7 +168,7 @@
   }
   function showError(e) {
     const code=e?.error?.code||e?.message
-    if(['STALE','TIMEOUT','LOCKED','HOST'].includes(code)){
+    if(['STALE','TIMEOUT','LOCKED','HOST','SAVE_UNCERTAIN'].includes(code)){
       locked=true
       host?.disableSaveButton?.()
     }
@@ -232,7 +263,7 @@
           <details><summary>Copy public PEM instead</summary>${button('pem','Show certificate')}<div id="tc-pem"></div></details>`:
          '<p>Your original setup manages the root separately. Keep the certificate already trusted by the station.</p>'}
          <small>Server certificate expires ${html(s.expiresAt?.slice(0,10)||'on the date stated in the certificate')}.</small>`)+
-      (!s.aligned?msg('After saving the password, stage the connection and click Save in Homebridge. Set up a child bridge and restart it before connecting the phone.'):'')+
+      (!s.aligned?msg('Store the password, stage the connection and choose Save to Homebridge. Set up a child bridge and restart it before connecting the phone.'):'')+
       (s.canRotate?`<details><summary>Replace or renew credentials</summary><p>Replacement writes a new password and root immediately. Keep the previous password and root for rollback. Restart the child and update both fields in Teltonika. Only one previous set is kept.</p>
         ${unplug()}${tick('backup','I have saved a backup and can reconfigure the phone.') }
         ${actions(s.canRollback?button('rollback','Restore previous set','danger'):'',button('rotate','Replace credentials'))}</details>`:'')+
@@ -369,11 +400,11 @@
     if(next.revision!==s.revision || next.hostRevision!==s.hostRevision)failure('STALE')
   }
   async function poll(){
-    if(busy||polling||locked||screen!==4)return
+    if(busy||polling||locked||staged||screen!==4)return
     polling=true
     try {
       const next=await request('state')
-      if(screen!==4||busy)return
+      if(screen!==4||busy||staged)return
       checkRevision(next)
       s=next
       if(!view.contains(document.activeElement)||document.activeElement.tagName!=='INPUT'){
@@ -394,16 +425,50 @@
   }
   async function stage(mode,confirmed=false) {
     await recheck()
-    const changed=build(original,s,mode,name,confirmed||yes('reactivate'))
-    const saved=await limit(host.updatePluginConfig(changed))
-    const actual=blocks(Array.isArray(saved)?saved:await limit(host.getPluginConfig()))[0]
-    for(const k of ['name','mode','port','bindAddress']){
-      if(actual?.[k]!==changed[0][k])failure('LOCKED')
+    staged=build(original,s,mode,name,confirmed||yes('reactivate'))
+    clearTimeout(refresh)
+    $('connection').textContent='Review'
+    $('connection').className='pill'
+    $('nav').hidden=true
+    document.querySelector('#tc footer button').hidden=true
+    view.innerHTML=`<div class="kicker">Review changes</div><h2>Save to Homebridge</h2>
+      <p class="hint">Use only this editor until the save finishes. The outer Save button stays disabled.</p>
+      ${box('<h3>'+html(staged[0].name)+'</h3><p>Connection · '+html(mode)+'</p><small>'+
+        (s.child?'Keep the existing child bridge and its pairing.':'Set up a dedicated child after saving.')+'</small>','panel')}
+      ${msg('Going back discards this review. Credentials, permissions and wallbox requests already applied remain in place.','attention')}
+      ${secret?tick('stored','I saved the one-time password. Go back to copy it if needed.'):''}
+      ${actions(button('back-review','Back'),button('commit','Save to Homebridge','primary'))}`
+    host.fixScrollHeight?.()
+    view.scrollIntoView({block:'nearest'})
+  }
+  async function commit(){
+    if(locked||!staged)failure('LOCKED')
+    if($('stored')&&!yes('stored'))return note(secret?'Store the password before saving. Use Back to see it.':'If the password was lost, go back and replace it in Security.',true)
+    const mode=staged[0].mode
+    try{
+      await saveReviewed(host,original,staged,()=>request('validate'),async()=>{
+        const after=await request('state')
+        if(after.protectedRevision!==s.protectedRevision||after.child!==s.child||after.hostMode!==mode||
+            after.revision!==s.revision||(['manual','inspect'].includes(mode)&&!after.aligned))failure('STALE')
+        await checkHostSnapshot([{...staged[0],platform:'TeltoCharge'}],after)
+      })
+    }catch(e){
+      locked=true
+      $('connection').textContent='Check settings'
+      view.innerHTML='<h2>Review required</h2><p>Close this editor and check the current bridge settings. Any private changes already applied remain in place.</p>'
+      host.fixScrollHeight?.()
+      throw e
     }
-    staged=true
-    host.enableSaveButton?.()
-    note('Ready to save '+mode+' settings. '+(secret?'Store the password first. ':'')+
-      'Use Save in Homebridge. Choose a dedicated child and restart it, then reopen this editor.')
+    locked=true
+    erase()
+    $('connection').textContent='Saved'
+    $('connection').className='pill ok'
+    view.innerHTML=`<div class="kicker">Saved</div><h2>Homebridge settings verified</h2>
+      <p>Close this window. ${mode==='off'?'Restart the bridge to stop the plugin. This does not stop charging.':
+        s.child?'Restart only the TeltoCharge child. Reopen Plugin Config to check its status.':
+        'In Plugins → TeltoCharge → Bridge Settings, enable a dedicated child and save. Its first setup requires a parent restart, which briefly interrupts other bridges.'}</p>
+      ${mode==='inspect'?msg('Keep the car unplugged. Reopen Checks and confirm the listener before connecting the phone.','attention'):''}`
+    host.fixScrollHeight?.()
   }
   function details(){
     remember()
@@ -420,6 +485,14 @@
   }
   async function handle(action) {
     if(action!=='refresh')note()
+    if(action==='commit')return commit()
+    if(action==='back-review'&&staged&&!locked){
+      staged=false
+      $('nav').hidden=false
+      document.querySelector('#tc footer button').hidden=false
+      return draw(screen)
+    }
+    if(staged)failure('SAVING')
     if(action.startsWith('step-')||action==='demo'||action==='help'){
       remember()
       let n=action==='demo'?7:action==='help'?8:Number(action.slice(5))
@@ -496,7 +569,7 @@
       draft.serial=''
       erase()
       secret=out.passwordHex
-      timer=setTimeout(()=>{erase();if(screen===2)draw(2);note('Password cleared. If it was lost, replace credentials in Security.')},300000)
+      timer=setTimeout(()=>{erase();if(screen===2&&!staged)draw(2);note('Password cleared. If it was lost, replace credentials in Security.')},300000)
       draw(2)
       note('Private files created. Save the password and public root before closing.'+(action==='rotate'?' Restart the child, then update the app.':''))
       return
@@ -552,7 +625,7 @@
     finally{
       busy=false
       view.removeAttribute('aria-busy')
-      if(screen===4&&!locked){clearTimeout(refresh);refresh=setTimeout(poll,5000)}
+      if(screen===4&&!locked&&!staged){clearTimeout(refresh);refresh=setTimeout(poll,5000)}
       if(!$('note').hidden)$('note').scrollIntoView({block:'nearest'})
     }
   })
@@ -582,6 +655,7 @@
       original=blocks(await limit(host.getPluginConfig()))
       name=original[0]?.name||'EV Charger'
       s=await request('state')
+      await checkHostSnapshot(original,s)
       if((original[0]?.mode??'off')!==s.hostMode)failure('STALE')
       draft.address=s.addresses.length===1?s.addresses[0]:''
       draft.identity=s.identity||draft.identity

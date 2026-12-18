@@ -21,7 +21,7 @@ const allow = [
   'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js',
   'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
   'homebridge-ui/public/editor.js',
-  ...['welcome','bridge','security','phone','checks','access','home','mobile','dark','hoobs']
+  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs']
     .map(s=>'docs/images/setup-'+s+'.png'),
   'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md',
   'docs/images/preview.png','docs/images/charging.png'

@@ -20,7 +20,9 @@ Treat the entire private directory and its backups as sensitive. It may contain 
 
 Certificate creation uses a temporary owner-only directory inside bridge storage. The one-use issuer key is encrypted with a random passphrase delivered to OpenSSL through a pipe. The wizard removes the workspace on success or error. After an abrupt process termination a private signing directory may remain. Treat it as sensitive because it can contain the server key. Keep it out of support requests.
 
-Profile writes and device requests take effect independently of the Homebridge Save button. The bridge rechecks its profile before accepting new sessions. A mismatch disables new starts and authorizations. Restart the child to load new settings. State recovery never restores a pending command. A Stop still needs a known session and an authenticated Home request. See [recovery procedures](docs/INSTALL.md#recover-a-session).
+Profile writes and device requests take effect independently of the platform save. The bridge rechecks its profile before accepting new sessions. A mismatch disables new starts and authorizations. Restart the child to load new settings. State recovery never restores a pending command. A Stop still needs a known session and an authenticated Home request. See [recovery procedures](docs/INSTALL.md#recover-a-session).
+
+Keep a single editor open. The plugin checks the host revision twice during **Save to Homebridge** and verifies protected settings on disk afterward. In secure browser contexts it also compares the complete configuration block with the host digest. The Homebridge save API can still replace a simultaneous edit between the final check and the write. Close the editor and verify the child settings if any save is uncertain.
 
 ## Uncertain behavior
 

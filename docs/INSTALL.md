@@ -22,7 +22,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.11.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.12.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -30,7 +30,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.11.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.12.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -50,7 +50,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.11.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.12.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -64,12 +64,14 @@ For a custom plugin path use its supported local package manager and the same ta
 | --- | --- |
 | Try the demo | Uses sample states in the editor. Staging the optional demo outlet requires a separate save. |
 | Create credentials | Writes the local inspection profile immediately. The password is returned once. Store it before closing or waiting five minutes. |
-| Stage settings | Offers the profile’s address, port, mode and accessory name to Homebridge. The host Save button commits that separate change. |
+| Stage settings | Opens a local review. **Back** discards that review. Use **Save to Homebridge** in the review to submit the platform settings. The outer Save button stays disabled. |
 | Apply and stage settings | Applies the private access policy immediately, then stages matching Homebridge settings. A mismatched revision prevents the old listener from approving new starts. Restart the child after saving, even if the visible mode is unchanged. |
 | Set a wallbox mode | Queues one owner-approved request immediately, with a five-minute lifetime. Closing or cancelling the modal does not cancel it. Use Cancel queued request while it is still unclaimed. |
 | Stage Off | Save and restart the child to close the listener. This does not stop a car, restore device settings or delete credentials. |
 
-If a tab goes stale, close it and reopen Plugin Config. When a private change succeeded but Homebridge Save was cancelled, the profile remains on disk. Review **Checks**, stage the matching settings again and save. Reactivating a manual profile requires reviewing the existing access. To start again in inspection, withdraw the manual permissions in Access after reviewing any persistent device changes. Leave an existing paired child in place.
+Use one editor at a time. Homebridge replaces the entire platform block, including child metadata. The wizard checks for changes before saving and checks the saved result. Homebridge cannot lock out other editors between these operations. Wait for **Homebridge settings verified**, then close the editor and follow the restart instructions. A save never issues a restart on its own.
+
+If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Config. Inspect the child settings before retrying. When a private change succeeded but the platform save was cancelled, the profile remains on disk. Review **Checks**, stage the matching settings again and save. Reactivating a manual profile requires reviewing the existing access. To start again in inspection, withdraw the manual permissions in Access after reviewing any persistent device changes. Leave an existing paired child in place.
 
 ## Diagnose a connection
 
