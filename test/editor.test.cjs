@@ -7,7 +7,42 @@ const {tmpdir}=require('node:os')
 const {fork}=require('node:child_process')
 const {once}=require('node:events')
 const root=process.env.TELTO_PACKAGE||join(__dirname,'..')
-const {build,blocks,problem,ready,connectorLabel,offlineDiagnostics}=require(join(root,'homebridge-ui/public/editor.js'))
+const {build,blocks,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor}=require(join(root,'homebridge-ui/public/editor.js'))
+
+test('Only the dedicated HOOBS embed uses the read-only setup path',()=>{
+  const path='/ui/plugin-utils/homebridge-teltocharge/index.html'
+  const host={plugin:{name:'homebridge-teltocharge',globalInstall:false},serverEnv:{},showSchemaForm(){}}
+  assert.equal(isHoobsEditor(host,path),true)
+  assert.equal(isHoobsEditor(host,'/ui/plugin-utils/homebridge-teltocharge/'),true)
+  assert.equal(isHoobsEditor(host,'/ui/index.html'),false)
+  assert.equal(isHoobsEditor(host,path+'-extra'),false)
+  assert.equal(isHoobsEditor({...host,plugin:{name:'another-plugin'}},path),false)
+  for(const formAuth of [false,true])assert.equal(isHoobsEditor({...host,serverEnv:{formAuth}},path),false)
+  assert.equal(isHoobsEditor({...host,disableSaveButton(){}},path),false)
+  assert.equal(isHoobsEditor({...host,showSchemaForm:null},path),false)
+})
+
+test('The embedded HOOBS guide opens the form without reading settings or sending a write',async()=>{
+  const vm=require('node:vm')
+  const calls=[],elements=new Map()
+  function element(id){
+    if(!elements.has(id)) elements.set(id,{classList:{toggle(){}},addEventListener(event,cb){this[event]=cb}})
+    return elements.get(id)
+  }
+  const host={plugin:{name:'homebridge-teltocharge',globalInstall:false},serverEnv:{},
+    showSchemaForm(){calls.push('show')},getPluginConfig(){calls.push('read')},
+    request(){calls.push('request')},updatePluginConfig(){calls.push('update')},
+    addEventListener(event,cb){this[event]=cb}}
+  const document={getElementById:element,querySelector:element,body:{classList:{contains:()=>true}}}
+  const window={homebridge:host,location:{pathname:'/ui/plugin-utils/homebridge-teltocharge/'},addEventListener(){}}
+  vm.runInNewContext(fs.readFileSync(join(root,'homebridge-ui/public/editor.js'),'utf8'),{window,document})
+  await host.ready()
+  assert.match(element('tc-view').innerHTML,/Set up on HOOBS/)
+  assert.doesNotMatch(element('tc-view').innerHTML,/<input|<form/i)
+  assert.deepEqual(calls,[])
+  element('#tc [data-action="hoobs-form"]').click()
+  assert.deepEqual(calls,['show'])
+})
 
 test('The editor preserves child settings and prevents a stale or unconfirmed manual activation',()=>{
   const child={username:'00:11:22:33:44:55',port:45678}

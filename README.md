@@ -4,7 +4,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.10** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.11** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
 
 **Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -32,7 +32,7 @@ Without Homebridge, download the repository ZIP, unpack it and open [demo/TeltoC
 
 ### 1 · Install on the bridge
 
-Use **one backend** for the wallbox. An existing Homebridge server on the same local network can handle this directly. For a separate HOOBS experiment, start with the [terminal guide and HOOBS client steps](docs/HOOBS.md). The HOOBS path still needs a host test.
+Use **one backend** for the wallbox. An existing Homebridge server on the same local network can handle this directly. HOOBS 5.1.8 bundles a Homebridge version outside the supported range. For a separate simulator experiment, see the [HOOBS setup screen and terminal guide](docs/HOOBS.md).
 
 The first target is a Mac running Homebridge 2.5.1, Homebridge UI 5.30.2, Node 22.12 or later on the 22, 24 or 26 lines and a local OpenSSL or LibreSSL executable. The UI and bridge must share the same service account and storage. Use the private package on an isolated test host first. [Installation instructions](docs/INSTALL.md#install-the-private-preview) cover packaging, the Homebridge plugin directory, permissions and rollback.
 
@@ -127,9 +127,9 @@ After a reconnect or child restart, the plugin only recovers a previously issued
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
 | EVC121 firmware 1.16.6 · preview.8 | The driver verified power, Stop and restart from paired Home using Default ID. | Cable already attached and car timer disabled. Mode 1 showed car-initiated charging but refused remote Start and gave no usable session ID in that trial. |
-| Homebridge 2.5.1 · preview.10 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
-| Homebridge UI 5.30.2 · preview.10 | Real page builder, browser and plugin UI server tested in isolation, including mobile widths and dark mode. | The browser test uses a simulated parent and sample reports. |
-| HOOBS 5.1.8 libraries · preview.10 | Isolated Homebridge 1.8.4 and HAP 0.11.19 startup, cached demo outlet and terminal guide tests on macOS. | No running HOOBS hub, client or native Matter module. Node 20.5.1 is outside the supported range. |
+| Homebridge 2.5.1 · preview.11 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
+| Homebridge UI 5.30.2 · preview.11 | Real page builder, browser and plugin UI server tested in isolation, including mobile widths and dark mode. | The browser test uses a simulated parent and sample reports. |
+| HOOBS 5.1.8 · preview.11 lab | Extracted server code on macOS, Homebridge 1.8.4, HAP 0.11.19, demo commands, cache restore, terminal guide and embedded help with a simulated parent. | Unsupported versions. No running hub, real client, native Matter or network publication. |
 
 A fresh plug-in, scheduled wake, actual backend outage, recovery on the wallbox and physical power loss remain unverified on this build. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
 

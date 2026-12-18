@@ -1,6 +1,11 @@
 # Changes
 
-## 0.1.0-preview.10 · In development
+## 0.1.0-preview.11 · Private preview
+
+- Routes the HOOBS 5.1.8 embedded settings page to a read-only demo guide. It requests the bridge form without reading or changing the user’s settings.
+- Documents the host version mismatch, simulated restart tests and remaining client checks. Homebridge requirements are unchanged.
+
+## 0.1.0-preview.10 · Private preview
 
 - Shows five read-only offline authorization settings and the age of the connector report. A heartbeat cannot authorize a stale setup change.
 - Requires approval and cancellation to match the exact request. Restricts on-disk mode changes to a fresh, idle, unplugged connector.

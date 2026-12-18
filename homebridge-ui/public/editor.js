@@ -76,7 +76,15 @@
   const ready=s=>s.live?.connector==='Available'&&s.live.identified&&s.live.listening&&s.live.authenticated&&
     connectorAge(s.live)<=15000&&!s.live.uncertain&&(!s.nativeNoAuth||s.live.native.verified===true||
       s.live.native.rebootRequired===true)&&!s.live.session&&!s.live.pending&&s.aligned&&s.child
-  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,offlineDiagnostics};return}
+  // The HOOBS 5.1.8 embed can show the schema but supplies no Homebridge
+  // child or authenticated setup environment. This branch is guidance only.
+  function isHoobsEditor(host,path) {
+    const base='/ui/plugin-utils/homebridge-teltocharge/'
+    return (path===base||path===base+'index.html')&&host?.plugin?.name==='homebridge-teltocharge'&&
+      host.plugin.globalInstall===false&&host.serverEnv?.formAuth===undefined&&
+      typeof host.showSchemaForm==='function'&&typeof host.disableSaveButton==='undefined'
+  }
+  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor};return}
 
   const host=window.homebridge
   const $=id=>document.getElementById('tc-'+id)
@@ -548,10 +556,28 @@
       if(!$('note').hidden)$('note').scrollIntoView({block:'nearest'})
     }
   })
+  function hoobsGuide(){
+    document.getElementById('tc').classList.toggle('dark',document.body.classList.contains('dark-mode'))
+    $('connection').textContent='HOOBS lab'
+    $('nav').hidden=true
+    document.querySelector('#tc footer button').hidden=true
+    view.innerHTML=`<div class="kicker">Dedicated bridge</div><h2>Set up on HOOBS</h2>
+      <p class="hint">Use the bridge form for the name, mode, address and port. Keep passwords and keys private.</p>
+      ${msg('HOOBS 5.1.8 includes an older Homebridge version than this plugin supports. Use a virtual car in a separate lab. Keep your real charger on its working setup.','attention')}
+      ${box('<h3>1 · Try a virtual car</h3><p>From the plugin folder, run the guide in a private terminal and choose <b>demo</b>.</p><div class="copyLine"><code>node tools/hoobs-setup.cjs</code></div><small>The terminal demo uses no charger, port or saved profile.</small>','panel')}
+      ${box('<h3>2 · Show the outlet</h3><p>In the bridge form, choose <b>Connection → demo</b>, name the outlet and save. Check that the dedicated bridge restarts.</p>'+
+        actions(button('hoobs-form','Show bridge fields →','primary')))}
+      ${msg('If no form appears, open the plugin’s advanced settings and set mode to demo. See docs/HOOBS.md in the package.')}
+      <details><summary>Connection and recovery</summary>
+      <p>For a compatible host, follow the HOOBS guide before enabling OCPP. Back up the bridge and unplug the car first. Inspect denies charging.</p>
+      <p>If you need to restore an installation, verify the original authorization mode and OCPP settings on the charger before switching the bridge off.</p></details>`
+    document.querySelector('#tc [data-action="hoobs-form"]').addEventListener('click',()=>host.showSchemaForm())
+  }
   async function start(){
     try{
       host.disableSaveButton?.()
       if(host.serverEnv?.formAuth===false)failure('LOGIN')
+      if(isHoobsEditor(host,window.location.pathname))return hoobsGuide()
       host.userCurrentLightingMode?.().then(mode=>document.getElementById('tc').classList.toggle('dark',mode==='dark')).catch(()=>{})
       original=blocks(await limit(host.getPluginConfig()))
       name=original[0]?.name||'EV Charger'

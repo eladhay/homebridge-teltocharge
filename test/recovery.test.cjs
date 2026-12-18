@@ -7,6 +7,8 @@ const {join}=require('node:path')
 const root=process.env.TELTO_PACKAGE || join(__dirname,'..')
 const {Station}=require(join(root,'lib','station.js'))
 const {createRecovery}=require(join(root,'lib','recovery.js'))
+const {nativeMode}=require(join(root,'lib','native.js'))
+const {diagnostics}=require(join(root,'lib','diagnostics.js'))
 
 // These fixtures create only private disposable state. The OCPP peer is an
 // array of frames and the clock never controls a real device or scheduler.
@@ -50,6 +52,51 @@ function fixture(t) {
   restart()
   return {dir,path,sent,store,stamp,tick,auth,start,stop,status,sample,meter,boot,restart,open,
     get station(){return station}}
+}
+
+// The socket interval starts before BootNotification. Its first tick can
+// fall on either side of the one-second delay for a native mode query.
+for (const first of ['MeterValues','GetConfiguration']) {
+  test('A card-free restart waits for both reports when '+first+' comes first',async t=>{
+    const lab=fixture(t)
+    lab.open()
+    lab.restart({plugAndCharge:false})
+    const {station,sent,status,tick,meter}=lab
+    const binding={manual:true,nativeNoAuth:true,allowDefaultId:true}
+    const send=frame=>sent.push(frame)
+    const native=nativeMode(binding,station,send,{info(){},warn(){}})
+    const poll=diagnostics(binding,station,send)
+    native.boot()
+    poll.boot()
+    status()
+    const queries=first==='MeterValues'?[first,'GetConfiguration']:[first,'MeterValues']
+    for(const [i,kind] of queries.entries()) {
+      tick(i===0&&first==='MeterValues'?990:1000)
+      native.tick()
+      poll.tick({busy:native.busy})
+      assert.equal(sent.length,i+1)
+      assert.equal(station.read().canStop,false)
+      if(kind==='MeterValues'){
+        assert.deepEqual(sent[i].slice(2),['TriggerMessage',{requestedMessage:'MeterValues',connectorId:1}])
+        meter()
+      }else{
+        const key='PlugAndChargeNoAuth'
+        assert.deepEqual(sent[i].slice(2),['GetConfiguration',{key:[key]}])
+        native.receive([3,sent[i][1],{configurationKey:[{key,value:'2',readonly:false}]}])
+      }
+      assert.equal(station.read().canStop,i===1)
+      assert.equal(station.read().canStart,false)
+    }
+    assert.equal(sent.length,2)
+    const stop=station.write(false)
+    assert.deepEqual(sent[2].slice(2),['RemoteStopTransaction',{transactionId:401}])
+    station.receive([3,sent[2][1],{status:'Accepted'}])
+    tick()
+    lab.stop()
+    status('Finishing')
+    await stop
+    assert.equal(sent.length,3)
+  })
 }
 
 for (const restart of [false,true]) {

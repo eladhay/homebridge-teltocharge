@@ -1,6 +1,12 @@
 # TeltoCharge on HOOBS
 
-This preview pairs a local terminal guide with the HOOBS client. The guide handles private credentials and permissions. The client manages the bridge. No HOOBS device, client installation or physical charging session has been verified with this path. An existing Homebridge installation can stay where it is. Use only one server for a real station.
+**Lab only.** The [HOOBS 5.1.8 ARM64 distribution](https://dl.hoobs.org/debian/dists/stable/main/binary-arm64/Packages) bundles Homebridge 1.8.4, which declares Node 18 or 20. TeltoCharge requires Homebridge 2 and Node 22.12+, 24 or 26 on those major lines. A simulated outlet can still load despite the version messages. Leave your working installation alone. Never force an install or replace hub software to make the versions match.
+
+The terminal guide handles private credentials and permissions. The client manages the bridge. Some clients show the four configuration fields directly. If the client loads the plugin’s custom page, use **Show bridge fields**. This asks the host to show the form. The page itself cannot provision a station, save a configuration or read credentials.
+
+<img src="images/setup-hoobs.png" alt="TeltoCharge setup guide for the HOOBS lab, with terminal demo and bridge form steps" width="660">
+
+The screenshot shows the plugin rendered with the extracted HOOBS page builder and browser library, a simulated parent window and example data. This test stops at the request to open the form. A real client, pairing, hub installation and physical charging remain unverified.
 
 ## Start with the demo
 
@@ -14,9 +20,11 @@ Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port an
 
 ## Prepare a dedicated bridge
 
+Continue beyond the demo only on a host that meets both sets of requirements. Use a simulated station for the first test and a single backend for any real charger.
+
 1. Confirm a restorable backup, the wallbox’s previous settings, local access to the car and charger, and a time when charging can be interrupted. **Unplug the car.** Inspection denies authorization. Keep OCPP off until the listener is ready.
 2. Use an authenticated HOOBS client and a dedicated TeltoCharge bridge. [Guided installation](https://hoobs.com/documentation/guided-installation/) lets you choose a new bridge for a listed plugin. This private preview requires a separately staged, compatible package. Do not install it globally over the hub software.
-3. Have the administrator confirm the plugin’s actual bridge storage directory, service account, compatible Node runtime and local OpenSSL or LibreSSL. Use the absolute path returned by Homebridge’s `api.user.storagePath()` for this bridge, with no trailing slash. Stop if the directory is shared, its ownership is unclear or your terminal cannot run as that service account. Keep the host’s permissions intact.
+3. Have the administrator confirm the plugin’s actual bridge storage directory, service account, compatible Node runtime and local OpenSSL or LibreSSL. Use the absolute path returned by Homebridge’s `api.user.storagePath()` for this bridge, with no trailing slash. The stock 5.1.8 server code uses `/var/lib/hoobs/<bridge-id>`. Verify the path on the target host before using it. Stop if the directory is shared, its ownership is unclear or your terminal cannot run as that service account. Keep the host’s permissions intact.
 4. Use an unrecorded terminal with alternate-screen support. Run the command above again for each action. Enter private values only at the prompts. Do not pass options, redirect output, share a screen or copy a transcript. The guide cannot check the HOOBS login or prove bridge isolation. Confirm both before typing `BRIDGE`.
 
 ## Connect and inspect
