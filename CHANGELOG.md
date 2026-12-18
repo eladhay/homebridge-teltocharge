@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.0-preview.14 · Private preview
+
+- Keeps the HOOBS guide in charge of setup instructions when the host implements Homebridge’s Save button API. The 5.1.17 test build now leaves the bridge form enabled and avoids requesting private settings.
+- Records the Homebridge version mismatch on both HOOBS builds and adds checks for private permissions and leftover files during rollback.
+
 ## 0.1.0-preview.13 · Private preview
 
 - Keeps the setup worker inactive on the HOOBS 5.1.8 integration. The guide opens the bridge fields without requesting private setup data.

@@ -65,11 +65,14 @@ test('Only the dedicated HOOBS embed uses the read-only setup path',()=>{
   assert.equal(isHoobsEditor(host,path+'-extra'),false)
   assert.equal(isHoobsEditor({...host,plugin:{name:'another-plugin'}},path),false)
   for(const formAuth of [false,true])assert.equal(isHoobsEditor({...host,serverEnv:{formAuth}},path),false)
-  assert.equal(isHoobsEditor({...host,disableSaveButton(){}},path),false)
+  assert.equal(isHoobsEditor({...host,disableSaveButton(){}},path),true)
+  assert.equal(isHoobsEditor({...host,plugin:{...host.plugin,globalInstall:true}},path),false)
+  assert.equal(isHoobsEditor({...host,serverEnv:undefined},path),false)
+  assert.equal(isHoobsEditor({...host,serverEnv:{platform:'darwin'}},path),false)
   assert.equal(isHoobsEditor({...host,showSchemaForm:null},path),false)
 })
 
-test('The embedded HOOBS guide opens the form without reading settings or sending a write',async()=>{
+for(const version of ['5.1.8','5.1.17'])test('HOOBS '+version+' opens the guide without reading settings, changing Save or sending a write',async()=>{
   const vm=require('node:vm')
   const calls=[],elements=new Map()
   function element(id){
@@ -80,6 +83,10 @@ test('The embedded HOOBS guide opens the form without reading settings or sendin
     showSchemaForm(){calls.push('show')},getPluginConfig(){calls.push('read')},
     request(){calls.push('request')},updatePluginConfig(){calls.push('update')},
     addEventListener(event,cb){this[event]=cb}}
+  if(version==='5.1.17')Object.assign(host,{
+    disableSaveButton(){calls.push('disable')},enableSaveButton(){calls.push('enable')},
+    async userCurrentLightingMode(){calls.push('lighting');return 'dark'}
+  })
   const document={getElementById:element,querySelector:element,body:{classList:{contains:()=>true}}}
   const window={homebridge:host,location:{pathname:'/ui/plugin-utils/homebridge-teltocharge/'},addEventListener(){}}
   vm.runInNewContext(fs.readFileSync(join(root,'homebridge-ui/public/editor.js'),'utf8'),{window,document})

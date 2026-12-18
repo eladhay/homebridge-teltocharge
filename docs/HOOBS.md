@@ -1,12 +1,19 @@
 # TeltoCharge on HOOBS
 
-**Lab only.** The [HOOBS 5.1.8 ARM64 distribution](https://dl.hoobs.org/debian/dists/stable/main/binary-arm64/Packages) bundles Homebridge 1.8.4, which declares Node 18 or 20. TeltoCharge requires Homebridge 2 and Node 22.12+, 24 or 26 on those major lines. A simulated outlet can still load despite the version messages. Leave your working installation alone. Never force an install or replace hub software to make the versions match.
+**Lab only.** TeltoCharge requires Homebridge 2 and Node 22.12 or newer on the 22 line, Node 24 or Node 26. We have yet to verify a compatible HOOBS host. Leave your working hub on supported software. Never force installation, replace the runtime or change channels for this plugin.
+
+| HOOBS ARM64 package | Embedded bridge | Result with a virtual charger |
+| --- | --- | --- |
+| [5.1.8 stable](https://dl.hoobs.org/debian/dists/stable/main/binary-arm64/Packages) | Homebridge 1.8.4, HAP 0.11.19 | The extracted components restored the demo outlet. The host declares Node 18 or 20. |
+| [5.1.17 test channel](https://dl.hoobs.org/debian/dists/bleeding/main/binary-arm64/Packages) | Homebridge 1.11.4, HAP 0.14.3 | The extracted components restored the demo outlet on Node 22.24.0. Homebridge reported a version mismatch. |
+
+The lab used the JavaScript components on macOS. A managed hub install, native modules, Apple Home pairing and live vehicle behavior remain unverified.
 
 The terminal guide handles private credentials and permissions. The client manages the bridge. Some clients show the four configuration fields directly. If the client loads the plugin’s custom page, use **Show bridge fields**. This asks the host to show the form. The page itself cannot provision a station, save a configuration or read credentials.
 
 <img src="images/setup-hoobs.png" alt="TeltoCharge setup guide for the HOOBS lab, with terminal demo and bridge form steps" width="660">
 
-The screenshot uses sample data. We tested the settings components from the 5.1.8 Mac client, its form and the 5.1.8 server’s page builder with a simulated hub. The form restored all four fields after a simulated save. An authenticated client connected to a real hub, pairing and physical charging still need testing.
+The screenshot uses sample data. We tested the settings components from the 5.1.8 Mac client, its form and the 5.1.8 server’s page builder with a simulated hub. The form restored all four fields after a simulated save. In a separate test, the 5.1.17 page builder and editor opened the guide without touching the client’s Save button or requesting private settings. An authenticated client connected to a real hub, pairing and physical charging still need testing.
 
 **Wait before saving.** The Mac client collects edits for 250 milliseconds. In the lab an immediate save kept the previous values. Wait at least one second after your last edit and check that **Form reports** shows the intended mode. This message describes the form in memory. Save, reopen settings and check the name, mode, address and exact port. The client may use a slider for the port. If a value differs, stop and correct it before connecting a station. Never rely on a mode change until the restarted bridge confirms it.
 

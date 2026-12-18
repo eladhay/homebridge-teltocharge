@@ -76,13 +76,13 @@
   const ready=s=>s.live?.connector==='Available'&&s.live.identified&&s.live.listening&&s.live.authenticated&&
     connectorAge(s.live)<=15000&&!s.live.uncertain&&(!s.nativeNoAuth||s.live.native.verified===true||
       s.live.native.rebootRequired===true)&&!s.live.session&&!s.live.pending&&s.aligned&&s.child
-  // The HOOBS 5.1.8 embed can show the schema but supplies no Homebridge
-  // child or authenticated setup environment. This branch is guidance only.
+  // Both HOOBS embeds supply an empty serverEnv and the bridge form. 5.1.17
+  // also has Homebridge's Save helpers. Leave the host form in control.
   function isHoobsEditor(host,path) {
     const base='/ui/plugin-utils/homebridge-teltocharge/'
     return (path===base||path===base+'index.html')&&host?.plugin?.name==='homebridge-teltocharge'&&
-      host.plugin.globalInstall===false&&host.serverEnv?.formAuth===undefined&&
-      typeof host.showSchemaForm==='function'&&typeof host.disableSaveButton==='undefined'
+      host.plugin.globalInstall===false&&Object.prototype.toString.call(host.serverEnv)==='[object Object]'&&
+      host.serverEnv.formAuth===undefined&&Object.keys(host.serverEnv).length===0&&typeof host.showSchemaForm==='function'
   }
   // Homebridge replaces the entire plugin block. Keep the review local and
   // use the supported update/save pair only after the owner's final click.
@@ -636,7 +636,7 @@
     document.querySelector('#tc footer button').hidden=true
     view.innerHTML=`<div class="kicker">Dedicated bridge</div><h2>Set up on HOOBS</h2>
       <p class="hint">Use the bridge form for the name, mode, address and port. Keep passwords and keys private.</p>
-      ${msg('HOOBS 5.1.8 includes an older Homebridge version than this plugin supports. Use a virtual car in a separate lab. Keep your real charger on its working setup.','attention')}
+      ${msg('HOOBS 5.1.8 and 5.1.17 include Homebridge 1.x. This plugin requires Homebridge 2. Use a virtual car in a separate lab. Keep your real charger on its working setup.','attention')}
       ${box('<h3>1 · Try a virtual car</h3><p>From the plugin folder, run the guide in a private terminal and choose <b>demo</b>.</p><div class="copyLine"><code>node tools/hoobs-setup.cjs</code></div><small>The terminal demo uses no charger, port or saved profile.</small>','panel')}
       ${box('<h3>2 · Show the outlet</h3><p>Choose <b>Connection → demo</b> and name the outlet. Wait at least one second after your last edit. Check the mode below, save, then reopen the form to confirm all four fields.</p>'+
         '<p><strong id="tc-form-mode" role="status">Waiting for the bridge form.</strong></p>'+
@@ -657,9 +657,9 @@
   }
   async function start(){
     try{
+      if(isHoobsEditor(host,window.location.pathname))return hoobsGuide()
       host.disableSaveButton?.()
       if(host.serverEnv?.formAuth===false)failure('LOGIN')
-      if(isHoobsEditor(host,window.location.pathname))return hoobsGuide()
       host.userCurrentLightingMode?.().then(mode=>document.getElementById('tc').classList.toggle('dark',mode==='dark')).catch(()=>{})
       original=blocks(await limit(host.getPluginConfig()))
       name=original[0]?.name||'EV Charger'

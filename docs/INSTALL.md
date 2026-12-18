@@ -22,7 +22,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.13.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.14.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -30,7 +30,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.13.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.14.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -50,7 +50,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.13.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.14.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -147,8 +147,10 @@ The wizard creates a dedicated public root and a 365-day server certificate with
 
 ## Roll back or remove
 
+Verify the restore into an empty, private location first. An overlay can leave newer files behind. Check the owner, permissions and contents of the entire station directory, including any previous credentials and pending permissions. The service account needs exclusive access. Use `0700` for the directory and `0600` for its files. A copy can change permissions even if every file still matches. The backup can record a plugin version without containing the installer. Verify access to the exact prior package separately.
+
 1. Check the car directly and end any session with the manufacturer’s controls if needed. Unplug once safe.
 2. While OCPP is connected, restore the original wallbox mode in Access and verify it. Restore the previous OCPP and authorization settings in Teltonika and verify normal operation.
 3. For a temporary disable use **Recovery guide → Stage Off**, then save and restart the dedicated child. Preserve the pairing.
-4. To go back a version, keep the car unplugged. Restore the previous private directory and matching configuration and package from the verified backup together. Older previews cannot interpret rotated certificate slots or the new recovery records. Review any old one-use permissions before starting. Recheck the prior setup before relying on it.
+4. To go back a version, keep the car unplugged. Restore the previous private directory and matching configuration and package from the verified backup together. Older builds may be unable to interpret rotated certificate slots or the new recovery records. Review any old one-use permissions before starting. Recheck the prior setup before relying on it.
 5. Only after verifying the previous workflow, remove a retired plugin using the host’s normal management tool. Keep backups private. Never post the pairing code, real connection details, native permits, vehicle data, keys or logs publicly.
