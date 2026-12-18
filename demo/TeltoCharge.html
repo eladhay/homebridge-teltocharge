@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>EV Charger · TeltoCharge offline demo</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#152d33;background:#f1f5f4;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1020px;margin:0 auto;padding:42px 34px}
+header,.brand,.line,.eyebrow,.row,.stat,.tabs,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-size:21px;letter-spacing:-.7px;font-weight:680}
+.mark{display:grid;place-items:center;width:38px;height:38px;border-radius:13px;background:#0d645c;color:white}
+.badge{background:#e2edeb;font-size:13px;padding:7px 12px;border-radius:24px;color:#215f5b;font-weight:600}
+header{margin-bottom:27px}
+.grid{display:grid;grid-template-columns:1.1fr 1fr;gap:18px}
+.panel{border-radius:28px;padding:30px;min-width:0}
+.device{background:radial-gradient(ellipse at 86% 30%,#234c53,transparent 66%),#102f35;color:white;display:flex;flex-direction:column;justify-content:space-between;--light:#f9ca78}
+.device[data-state=Charging]{--light:#54efb5}
+.device[data-state=Faulted]{--light:#ff987e}
+.device[data-state=Unknown],.device[data-state=Available]{--light:#b6c6c9}
+.eyebrow{font-size:14px;font-weight:550;color:#ccdddd}
+.pilot{width:9px;height:9px;display:inline-block;border-radius:50%;margin-right:6px;background:var(--light);box-shadow:0 0 13px var(--light)}
+.diagram{margin:15px auto 5px;width:100%;max-width:400px;display:block}
+.signal{stroke:var(--light)}
+.device[data-state=Available] .wire,.device[data-state=Unknown] .wire{opacity:.2}
+h1,h2,p{margin:0}
+h1{font-size:clamp(29px,3.5vw,37px);font-weight:640;letter-spacing:-1.3px;line-height:1.12;margin-bottom:11px}
+p{font-size:15px;line-height:1.45;color:#4f686c}
+.device p{min-height:65px;color:#d0e1e2;max-width:360px}
+button{appearance:none;cursor:pointer;border:none;font:inherit;font-weight:580;color:inherit;background:#eef3f2;min-height:45px;border-radius:13px;transition:background-color .12s}
+button:hover{background:#dcebe8}
+button:focus-visible{outline:3px solid #0ba5a0;outline-offset:3px}
+button:disabled{cursor:default;opacity:.64}
+#action{width:100%;font-size:17px;background:#f4fbf9;color:#11383a;height:54px;border-radius:16px;margin-top:16px}
+#action:hover:enabled{background:#d8f9ed}
+#action.start{background:#6decbe}
+.op{background:white;border:1px solid #dce7e5}
+h2{font-weight:650;font-size:21px;line-height:1.3;letter-spacing:-.6px}
+.op p{margin-top:5px}
+.choices{margin:20px 0 24px;display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.choices button{font-size:14px;padding:11px 7px;line-height:1.3;border:1px solid transparent}
+button small{display:block;font-size:12px;font-weight:480;opacity:.83;margin-top:4px}
+button[aria-pressed=true]{background:#d7f4e9;color:#0f5949;border-color:#42a888}
+.readings{border-top:1px solid #e5edec;padding-top:20px}
+.row{font-size:15px;margin-top:13px;color:#39565a}
+.row b{color:#132e36;font-weight:620}
+b[data-on=true]{color:#006c50}
+#count{font-variant-numeric:tabular-nums}
+footer{font-size:13px;color:#506467;margin-top:17px;padding:0 4px}
+#reset{font-size:14px;padding:5px 0 5px 10px;white-space:nowrap;color:#11685c;background:transparent;min-height:34px}
+@media(max-width:740px){
+ main{max-width:530px;padding:21px 15px}
+ .grid{grid-template-columns:1fr;gap:13px}header{margin-bottom:16px}
+ .panel{border-radius:23px;padding:22px}
+ .diagram{width:82%;max-width:280px;margin:2px auto}
+ .device p{min-height:0;font-size:14px}.brand{font-size:18px;gap:8px}.mark{width:32px;height:32px;border-radius:11px}
+ #action{height:48px;margin-top:16px} .op p{font-size:14px}.badge{font-size:12px}
+ .choices{margin:15px 0 20px} .choices button{font-size:14px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="brand"><span class="mark"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><path d="M7 2v5m6-5v5M4 7h12v3a6 6 0 0 1-12 0ZM10 16v1a4 4 0 0 0 8 0v-2"/></svg></span>TeltoCharge</div>
+ <span class="badge">Offline demo</span>
+</header>
+<div class="grid">
+<section class="panel device" id="device">
+ <div class="eyebrow"><span><i class="pilot"></i> EV Charger</span><span>EVC121</span></div>
+ <svg viewBox="0 0 410 179" class="diagram" aria-hidden="true">
+ <defs>
+ <linearGradient id="side" x1="0" x2=".2" y1="0" y2="1"><stop stop-color="#e4f3f3"/><stop offset=".5" stop-color="#a9c7ce"/><stop offset="1" stop-color="#81a8b4"/></linearGradient>
+ <linearGradient id="glass" x1="0" x2="1" y1="0" y2=".4"><stop stop-color="#53747e"/><stop offset="1" stop-color="#223e49"/></linearGradient>
+ <g id="wheel"><circle r="22" fill="#0b222b"/><circle r="13.3" stroke="#abc5cc" stroke-width="3" fill="#254654"/><circle r="4.3" fill="#abc5cc"/></g>
+ </defs>
+ <ellipse cx="255" cy="149" rx="146" ry="7" fill="#001920" opacity=".42"/>
+ <path d="M18 145V20M32 145V20" stroke="#78a4a9" opacity=".25" stroke-width="2"/>
+ <rect x="4" y="30" width="48" height="73" rx="13" fill="#b9d1d4"/>
+ <rect x="10" y="30" width="48" height="73" rx="13" fill="url(#side)"/>
+ <rect x="16" y="36" width="36" height="61" rx="9" fill="#173540"/>
+ <path class="signal" d="M25 45h18" stroke-width="3" stroke-linecap="round"/>
+ <path d="M36 54 26 69h7l-2 11 11-16h-8Z" fill="var(--light)"/>
+ <path d="M133 125c-6-1-11-8-8-18l4-22c2-8 6-12 16-14l44-8q23-23 45-24h51c22 0 51 20 68 32l33 12q12 6 14 23l-1 12c-1 5-7 8-12 8h-9a28 28 0 0 0-56 0H208a28 28 0 0 0-56 0Z" fill="url(#side)"/>
+ <path d="M196 66q24-20 41-20h14v20Zm63 0V46h24c19 0 42 14 53 22Z" fill="url(#glass)"/>
+ <path d="m382 90 13 4 3 8-21-5-9-8Z" fill="#effffb"/>
+ <path d="M130 86h24l-7 7h-19" fill="#d76359"/>
+ <path d="M199 74h133m-75 0v40h-45m48 0h54l10-25" stroke="#76989f" fill="none" stroke-width="1.3"/>
+ <path d="M213 81h10m45 0h10" stroke="#486b76" stroke-width="2.6" stroke-linecap="round"/>
+ <path d="M130 104h26" stroke="#162e35" stroke-width="6" stroke-linecap="round"/>
+ <use href="#wheel" x="180" y="125"/><use href="#wheel" x="350" y="125"/>
+ <g class="wire"><path d="M34 100v19c0 39 60 42 60 3q0-18 18-18h19" fill="none" stroke="#0c2128" stroke-width="7"/>
+ <path d="M34 100v19c0 39 60 42 60 3q0-18 18-18h19" class="signal" fill="none" stroke-width="3.5"/>
+ <path d="M116 99h18v11h-18z" fill="#09282e"/><path d="M123 101v7" stroke-width="3" class="signal"/></g>
+ </svg>
+ <div aria-live="polite"><h1 id="title"></h1><p id="detail"></p></div>
+ <button id="action"></button>
+</section>
+<section class="panel op">
+ <h2>Simulate a charge</h2>
+ <p>Pick a moment or use the session button.</p>
+ <div class="choices" aria-label="Simulated states">
+  <button data-scene="waiting">12:59 AM<small>Car waiting</small></button>
+  <button data-scene="charging">1:00 AM<small>Car charging</small></button>
+  <button data-scene="ready">Ready to start</button>
+  <button data-scene="unplugged">Unplugged</button>
+  <button data-scene="lost">Offline</button>
+  <button data-scene="fault">Charger fault</button>
+ </div>
+ <div class="readings">
+  <h2>HomeKit readings</h2>
+  <div class="row">Session switch <b id="power"></b></div>
+  <div class="row">Outlet in use <b id="use"></b></div>
+  <div class="row">Home commands sent <b id="count">0</b></div>
+ </div>
+</section>
+</div>
+<footer><span>Sample data only. This demo cannot reach your charger.</span><button id="reset">Reset demo</button></footer>
+</main>
+<script>
+'use strict';
+const core=(()=>{const module={exports:{}};
+'use strict'
+
+// OCPP 1.6-J subset for one connector. Transport, HomeKit and clocks are
+// injected so that the demo and the bridge exercise the same decisions.
+const MAX_AGE = 120000
+const COMMAND_MS = 6500
+const AUTH_WINDOW_MS = 30000
+const second = t => Math.floor(t/1000)*1000
+const STATUS = new Set(['Available','Preparing','Charging','SuspendedEV','SuspendedEVSE',
+  'Finishing','Reserved','Unavailable','Faulted'])
+const activeStates = new Set(['Charging','SuspendedEV','SuspendedEVSE'])
+const badStates = new Set(['Faulted','Unavailable','Reserved'])
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const short = (value, size) => typeof value === 'string' && value.length > 0 && value.length <= size
+const when = t => typeof t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(t)
+  ? Date.parse(t) : NaN
+const remember = (map,key,value) => {
+  if (map.size >= 128) map.delete(map.keys().next().value)
+  map.set(key,value)
+}
+const info = accept => ({ status:accept ? 'Accepted' : 'Invalid' })
+function check(condition) {
+  if (!condition) throw new TypeError('Invalid OCPP message')
+}
+
+class Station {
+  constructor({serial,manual=false,allowedTags=[],makeTag,makeTransaction,
+    now=Date.now,clock=()=>performance.now(),change=()=>{}}) {
+    this.serial=serial
+    this.manual=manual === true
+    this.tags=new Set(allowedTags)
+    this.makeTag=makeTag
+    this.makeTransaction=makeTransaction
+    this.now=now
+    this.clock=clock
+    this.change=change
+    this.counter=0
+    this.transactions=new Map()
+    this.blocked=false
+    this.detach()
+  }
+
+  attach(send) {
+    this.detach()
+    this.send=send
+  }
+
+  detach() {
+    if (this.pending) this.finish('unknown')
+    this.late=null
+    this.stopCheck=null
+    this.send=null
+    this.verified=false
+    this.stationFault=false
+    this.stationTime=undefined
+    this.justStopped=false
+    this.lastEvent=0
+    this.last=null
+    this.transaction=null
+    this.replies=new Map()
+    this.publish()
+  }
+
+  read() {
+    const row=this.last
+    const fresh=this.verified && row && this.clock()-row.at < MAX_AGE &&
+      this.now()-row.timestamp < MAX_AGE && this.now() >= row.timestamp-30000
+    const status=fresh ? row.status : 'Unknown'
+    const usable=fresh && !this.stationFault && !badStates.has(status)
+    const known=!!this.transaction
+    const idle=status==='Available' || status==='Finishing'
+    const lock=!!this.pending || this.blocked
+    // A suspended car may have a valid open transaction. Charging is
+    // reported separately. No battery level is deduced from a wallbox.
+    let on=known || status==='Charging'
+    if (!usable || (idle && known) || (!on && (this.blocked || activeStates.has(status)))) on=null
+    return {
+      status:this.stationFault ? 'Faulted' : status,
+      on, inUse:usable ? status==='Charging' : null,
+      canStart:!!(usable && this.manual && !lock && !known &&
+        (status==='Preparing' || (status==='Finishing' && row.afterStop))),
+      canStop:!!(usable && this.manual && !lock && known && !idle),
+      pending:this.pending?.type || null, uncertain:this.blocked
+    }
+  }
+
+  publish() {
+    const value=this.read()
+    const key=JSON.stringify(value)
+    if (key!==this.previous) {
+      this.previous=key
+      this.change(value)
+    }
+  }
+
+  tick() {
+    if (this.late && this.clock()>=this.late.until) this.late=null
+    if (this.pending && this.clock()>=this.pending.deadline) this.timeout()
+    this.publish()
+  }
+
+  timeout() {
+    const p=this.pending
+    if (!p) return
+    // Home's request can expire before the wallbox starts the accepted
+    // transaction. Keep only the original one-use tag on this connection.
+    // No timeout, recovery or retry code sends a command.
+    if (!p.observed && p.accepted && p.type==='start' &&
+        this.clock()<p.until && this.read().status!=='Unknown') {
+      this.late={tag:p.tag,until:p.until}
+    }
+    if (p.type==='stop' && !p.observed) this.stopCheck={tx:p.tx,since:this.now()}
+    this.finish('unknown')
+  }
+
+  // A command has exactly one send site and one deadline. Never infer that
+  // power flows from a successful WebSocket send or an Accepted result.
+  async write(value) {
+    this.tick()
+    if (!this.manual || typeof value!=='boolean') throw Error('disabled')
+    if (this.pending) throw Error('busy')
+    const state=this.read()
+    if (value===state.on && !this.blocked) return
+    if (value ? !state.canStart : !state.canStop) throw Error('unconfirmed')
+    const type=value ? 'start' : 'stop'
+    const tag=value ? this.makeTag() : undefined
+    const tx=this.transaction?.id
+    const frame=[2,'home-'+(++this.counter),value?'RemoteStartTransaction':'RemoteStopTransaction',
+      value?{connectorId:1,idTag:tag}:{transactionId:tx}]
+    return new Promise((resolve,reject)=>{
+      const deadline=this.clock()+COMMAND_MS
+      const timer=setTimeout(()=>this.timeout(),COMMAND_MS)
+      this.pending={type,tag,tx,id:frame[1],resolve,reject,timer,deadline,accepted:false,observed:false,
+        until:this.clock()+AUTH_WINDOW_MS}
+      this.publish()
+      try { this.send(frame) } catch { this.finish('unknown') }
+    })
+  }
+
+  finish(error) {
+    const p=this.pending
+    if (!p) return
+    clearTimeout(p.timer)
+    this.pending=null
+    if (error==='unknown') this.blocked=!p.observed
+    this.publish()
+    if (error) p.reject(Error(error))
+    else p.resolve()
+  }
+
+  confirm() {
+    const p=this.pending
+    if (!p || !p.accepted || !p.observed) return
+    const state=this.read()
+    if (this.clock()>=p.deadline) return this.finish('unknown')
+    if (p.type==='start' && this.transaction && state.on===true) this.finish()
+    if (p.type==='stop' && !this.transaction && state.on===false) this.finish()
+  }
+
+  receive(frame) {
+    this.tick()
+    check(this.send && Array.isArray(frame) && short(frame[1],36))
+    const [type,id,action,payload]=frame
+    if (type===3 || type===4) {
+      check(type===3 ? frame.length===3 && object(action) :
+        frame.length===5 && short(action,64) && typeof payload==='string' && object(frame[4]))
+      const p=this.pending
+      if (p?.id===id && !p.accepted) {
+        if (type===4 || !['Rejected','Accepted'].includes(action.status)) this.finish('unknown')
+        else if (action.status==='Rejected') this.finish('rejected')
+        else { p.accepted=true; this.confirm() }
+      }
+      return null
+    }
+    check(type===2 && frame.length===4 && short(action,64) && object(payload))
+    const signature=JSON.stringify(frame)
+    const previous=this.replies.get(id)
+    if (previous) {
+      check(previous.signature===signature)
+      const cached=previous.reply[2]
+      // Deduplication must never outlive a grant or a cable session.
+      if (cached?.idTagInfo?.status==='Accepted') {
+        if (action==='Authorize' && !this.allowed(payload.idTag)) return [3,id,{idTagInfo:info(false)}]
+        if (action==='StartTransaction' && this.transaction?.result!==cached)
+          return [3,id,{transactionId:cached.transactionId,idTagInfo:info(false)}]
+      }
+      return previous.reply
+    }
+    const error=code=>[4,id,code,'',{}]
+    let reply
+    if (action==='BootNotification') {
+      const serial=payload.chargePointSerialNumber ?? payload.chargeBoxSerialNumber
+      this.verified=short(this.serial,25) && serial===this.serial &&
+        short(payload.chargePointVendor,20) && short(payload.chargePointModel,20) &&
+        /^Teltonika( Energy)?$/i.test(payload.chargePointVendor) &&
+        /^(TeltoCharge_)?EVC121[A-Z0-9]*$/i.test(payload.chargePointModel)
+      this.last=null
+      this.stationFault=false
+      this.justStopped=false
+      this.stationTime=undefined
+      this.lastEvent=this.boundary=second(this.now())
+      this.late=this.stopCheck=null
+      this.transaction=null
+      this.replies.clear()
+      this.finish('unknown')
+      reply=[3,id,{status:this.verified?'Accepted':'Rejected',currentTime:this.iso(),interval:60}]
+    } else if (!this.verified) {
+      reply=error('SecurityError')
+    } else {
+      try {
+        const result=this.handle(action,payload)
+        reply=result===undefined ? error('NotSupported') : [3,id,result]
+      } catch (e) {
+        if (!(e instanceof TypeError)) throw e
+        if (['StatusNotification','StartTransaction','StopTransaction'].includes(action)) {
+          this.last=null
+          this.late=null
+          this.finish('unknown')
+        }
+        reply=error('FormationViolation')
+      }
+    }
+    remember(this.replies,id,{signature,reply})
+    this.publish()
+    this.confirm()
+    return reply
+  }
+
+  iso() { return new Date(this.now()).toISOString() }
+
+  allowed(tag) {
+    const state=this.read()
+    if (!this.manual || this.stationFault || this.transaction ||
+        badStates.has(state.status) || ['Unknown','Available'].includes(state.status)) return false
+    if (this.blocked) return this.late?.tag===tag && this.clock()<this.late.until
+    if (this.pending) return this.pending.type==='start' && tag===this.pending.tag
+    return this.tags.has(tag)
+  }
+
+  handle(action,p) {
+    switch (action) {
+      case 'Heartbeat': return {currentTime:this.iso()}
+      case 'StatusNotification': return this.status(p)
+      case 'Authorize':
+        check(short(p.idTag,20))
+        return {idTagInfo:info(this.allowed(p.idTag))}
+      case 'StartTransaction': return this.start(p)
+      case 'StopTransaction': return this.stop(p)
+      case 'MeterValues':
+        check(p.connectorId===1 && Array.isArray(p.meterValue))
+        // Meter values can be historical. Never use them to refresh the cable,
+        // infer a transaction ID, or authorize a subsequent Home command.
+        return {}
+      case 'DiagnosticsStatusNotification':
+      case 'FirmwareStatusNotification':
+      case 'SecurityEventNotification': return {}
+      case 'DataTransfer': return {status:'UnknownVendorId'}
+      default: return undefined
+    }
+  }
+
+  status(p) {
+    check([0,1].includes(p.connectorId) && STATUS.has(p.status) && short(p.errorCode,50))
+    const timestamp=p.timestamp===undefined ? this.now() : when(p.timestamp)
+    check(Number.isFinite(timestamp))
+    if (timestamp>this.now()+30000 || this.now()-timestamp>=MAX_AGE || timestamp<this.boundary) return {}
+    const status=p.errorCode==='NoError' ? p.status : 'Faulted'
+    if (p.connectorId===0) {
+      if (this.stationTime!==undefined && timestamp<this.stationTime) return {}
+      const prior=this.stationFault
+      this.stationTime=timestamp
+      this.stationFault=status!=='Available'
+      if (this.stationFault || prior) {
+        this.boundary=Math.max(this.boundary,timestamp)
+        this.late=this.last=null
+        this.finish('unknown')
+      }
+      return {}
+    }
+    if (this.stationFault || timestamp<this.lastEvent) return {}
+    if (this.stopCheck && this.stopCheck.tx===this.transaction?.id &&
+        activeStates.has(status) && timestamp>this.stopCheck.since) {
+      this.blocked=false
+      this.stopCheck=null
+    }
+    if (status==='Preparing' && !this.transaction && (!this.last || this.last.status==='Available')) {
+      this.boundary=timestamp
+    }
+    this.lastEvent=timestamp
+    const afterStop=status==='Finishing' && !!(this.justStopped || this.last?.afterStop)
+    this.justStopped=false
+    this.last={at:this.clock(),timestamp,status,afterStop}
+    if (badStates.has(status) || status==='Available') {
+      this.boundary=timestamp
+      this.late=null
+    }
+    if (badStates.has(status)) this.finish('unknown')
+    if (status==='Available') {
+      if (this.pending && (this.pending.type==='start' || !this.pending.observed)) this.finish('unknown')
+      this.transaction=this.stopCheck=null
+      this.blocked=false
+    }
+    return {}
+  }
+
+  start(p) {
+    check(p.connectorId===1 && short(p.idTag,20) && Number.isSafeInteger(p.meterStart) && p.meterStart>=0)
+    const t=when(p.timestamp)
+    check(Number.isFinite(t))
+    const key=JSON.stringify([p.timestamp,p.idTag,p.meterStart])
+    if (this.transactions.has(key)) {
+      const previous=this.transactions.get(key)
+      return this.transaction?.result===previous ? previous :
+        {transactionId:previous.transactionId,idTagInfo:info(false)}
+    }
+    const valid=this.allowed(p.idTag) && !this.transaction && t>=this.boundary &&
+      t<=this.now()+30000 && this.now()-t<MAX_AGE &&
+      (!this.pending || this.pending.tag===p.idTag)
+    const id=this.makeTransaction()
+    const result={transactionId:id,idTagInfo:info(valid)}
+    remember(this.transactions,key,result)
+    if (valid) {
+      this.lastEvent=Math.max(this.lastEvent,t)
+      this.late=this.stopCheck=null
+      this.transaction={id,t,result}
+      this.blocked=false
+      if (this.pending?.type==='start') this.pending.observed=true
+    }
+    return result
+  }
+
+  stop(p) {
+    check(Number.isSafeInteger(p.transactionId) && Number.isSafeInteger(p.meterStop) && p.meterStop>=0)
+    const t=when(p.timestamp)
+    check(Number.isFinite(t))
+    if (p.transactionId!==this.transaction?.id || t<this.transaction.t || t>this.now()+30000) return {}
+    this.transaction=null
+    this.boundary=this.lastEvent=Math.max(this.lastEvent,t)
+    this.late=this.stopCheck=null
+    this.justStopped=true
+    this.blocked=false
+    if (this.last?.status==='Finishing') this.last.afterStop=true
+    if (activeStates.has(this.last?.status)) this.last=null
+    if (this.pending?.type==='stop' && p.transactionId===this.pending.tx) this.pending.observed=true
+    else this.finish('unknown')
+    return {}
+  }
+}
+module.exports={Station}
+
+return module.exports})();
+const require=()=>core;
+const {simulate}=(()=>{const module={exports:{}};
+'use strict'
+const {Station}=require('./station')
+
+// Virtual charge point, with no sockets, pairing or access to host settings.
+// The 01:00 event belongs to the simulated car. No scheduling logic exists
+// in Station or in its real WebSocket transport.
+function simulate(change=()=>{}) {
+  let seq=0,tx=null,allocation=100,ready=false,connected=false,plugged=false
+  const commands=[]
+  const station=new Station({serial:'SAMPLE',manual:true,change,allowedTags:['CAR'],
+    makeTag:()=> 'DEMO'+(++seq),makeTransaction:()=>++allocation})
+  const stamp=()=>new Date().toISOString()
+  const call=(action,payload)=>station.receive([2,String(++seq),action,payload])[2]
+  const status=status=>call('StatusNotification',{connectorId:1,status,errorCode:'NoError',timestamp:stamp()})
+  function begin(idTag) {
+    const result=call('StartTransaction',{connectorId:1,idTag,meterStart:allocation,timestamp:stamp()})
+    if (result.idTagInfo.status!=='Accepted') return
+    tx=result.transactionId
+    status(ready?'Charging':'SuspendedEV')
+  }
+  function stop() {
+    if (tx!==null) call('StopTransaction',{transactionId:tx,meterStop:allocation,timestamp:stamp()})
+    tx=null
+    status(plugged?'Finishing':'Available')
+  }
+  function respond(frame) {
+    const [,id,kind,p]=frame
+    commands.push(kind)
+    const start=kind==='RemoteStartTransaction'
+    const ok=start ? plugged && !tx : kind==='RemoteStopTransaction' && tx && p.transactionId===tx
+    station.receive([3,id,{status:ok?'Accepted':'Rejected'}])
+    if (ok) start ? begin(p.idTag) : stop()
+  }
+  function boot() {
+    station.attach(respond)
+    connected=true
+    call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',
+      chargePointSerialNumber:'SAMPLE',firmwareVersion:'1.16.6'})
+  }
+  function scene(key) {
+    if (key==='lost') { connected=false; station.detach(); return }
+    if (!connected) boot()
+    if (key==='unplugged') { plugged=false; stop(); return }
+    if (key==='fault') { status('Faulted'); return }
+    if (key==='ready') {
+      if (tx) stop()
+      plugged=true; ready=true; status('Preparing')
+      return
+    }
+    if (!['waiting','charging'].includes(key)) throw Error('Unknown scene')
+    plugged=true
+    ready=key==='charging'
+    if (tx && station.transaction) status(ready?'Charging':'SuspendedEV')
+    else { tx=null; status('Preparing'); begin('CAR') }
+  }
+  scene('ready')
+  function pulse() {
+    if (connected && station.last) status(station.last.status)
+  }
+  return {station,scene,commands,pulse,close:()=>{connected=false; station.detach()}}
+}
+module.exports={simulate}
+
+return module.exports})();
+const el=id=>document.getElementById(id)
+const scenarios=[...document.querySelectorAll('[data-scene]')]
+const display={
+  Preparing:['Ready to start','The car is plugged in. Start a session to let the car draw power.'],
+  SuspendedEV:['Waiting for the car','The session is on. In this example the car waits until 1 AM before drawing power.'],
+  Charging:['Charging','The charger reports that the car is charging. Stop the session to end charging at the wallbox.'],
+  Finishing:['Session stopped','The cable is still connected. Starting another session still leaves timing to the car.'],
+  Available:['Unplugged','The charger is available. Choose Ready to start to simulate plugging in.'],
+  Unknown:['Connection lost','The charger’s state is unknown. A lost connection can leave a session running.'],
+  Faulted:['Charger fault','Session controls are unavailable until the charger reports a healthy state.']
+}
+let sim
+function render(state) {
+  const [title,detail]=display[state.status]||display.Unknown
+  el('device').dataset.state=state.status
+  el('title').textContent=title
+  el('detail').textContent=detail
+  el('power').textContent=state.on===null?'Unknown':state.on?'On':'Off'
+  el('use').textContent=state.inUse===null?'Unknown':state.inUse?'Yes':'No'
+  el('power').dataset.on=String(state.on)
+  el('use').dataset.on=String(state.inUse)
+  el('action').classList.toggle('start',state.canStart)
+  el('action').disabled=!(state.canStart||state.canStop)
+  el('action').textContent=state.canStart?'Start session':state.canStop?'Stop session':'Control unavailable'
+  el('count').textContent=sim?.commands.length || 0
+}
+function choose(key) {
+  for (const b of scenarios) b.setAttribute('aria-pressed',String(b.dataset.scene===key))
+  sim.scene(key)
+  render(sim.station.read())
+}
+function reset() {
+  sim?.close()
+  sim=simulate(render)
+  choose('waiting')
+}
+scenarios.forEach(b=>b.onclick=()=>choose(b.dataset.scene))
+el('reset').onclick=reset
+el('action').onclick=async()=>{
+  for (const b of scenarios) b.setAttribute('aria-pressed','false')
+  try { await sim.station.write(sim.station.read().canStart) }
+  catch { el('detail').textContent='No confirmation. Reset the demo and pick an example.' }
+}
+reset()
+setInterval(()=>sim.pulse(),30000)
+</script>
+</body>
+</html>

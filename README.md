@@ -1,0 +1,55 @@
+# TeltoCharge for Homebridge
+
+[![Verify](https://github.com/eladhay/homebridge-teltocharge/actions/workflows/verify.yml/badge.svg)](https://github.com/eladhay/homebridge-teltocharge/actions/workflows/verify.yml)
+
+Check charging status and request a session start or stop from one Apple Home accessory. The car keeps its own schedule and battery target. No XPENG account, Bluetooth adapter or separate HOOBS box is required by the plugin.
+
+**Private preview · 0.1.0-preview.1** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
+
+The demo works offline. Hardware behavior and the way Apple Home displays the accessory still need a supervised check. **Leave OCPP off on the real charger while trying the demo.** Connecting any OCPP server can change plug-in authorization.
+
+## Try it in a browser
+
+1. On GitHub, choose **Code → Download ZIP** and unpack it. Open [demo/TeltoCharge.html](demo/TeltoCharge.html) locally. It needs no server, credentials or build.
+2. At **12:59 AM** the virtual car has an open session and is waiting. Select **1:00 AM**. The car starts drawing power in this example. The Home command counter remains at zero.
+3. Select **Stop session**, then **Start session**. Try this while the car is waiting too. A session can be open while the car declines power.
+4. Select **Offline** or **Charger fault**. The demo shows unknown readings and blocks control. Each example models a selected state. Selecting a new scenario after a disconnect can create a fresh simulated session.
+
+![Offline TeltoCharge demo with an open session and the car waiting](docs/images/preview.png)
+
+[See the charging example on a narrow screen](docs/images/charging.png) · [Mac setup and rollback](docs/INSTALL.md) · [Development](DEVELOPMENT.md) · [Security](SECURITY.md)
+
+## What the switch means
+
+The plugin exposes a standard HomeKit outlet. Turning it on requests a wallbox session. Turning it off requests an end to the identified transaction. The switch does not control mains power or change the car’s charging schedule.
+
+| Example | On | Outlet in use |
+| --- | --- | --- |
+| Cable unplugged or ready without a session | No | No |
+| Session open, car or station has paused | Yes | No |
+| Wallbox reports charging | Yes | Yes |
+| Fault, disconnected or stale data | Fresh read fails | Fresh read fails |
+
+**In use** follows a fresh connector `Charging` report. It cannot establish the battery percentage or measured power. HomeKit can retain a previous value on screen until the next read. Check the car when a command is uncertain. We still need to verify where the Home app displays the second reading.
+
+## How it connects
+
+The wallbox initiates a secure OCPP 1.6J WebSocket connection over the local network to the Homebridge plugin. The plugin starts with its bridge and does not need a separate service. Keeping the listener disabled is the default. The simulated accessory has its own identity so its automations cannot control a real station.
+
+| Mode | Effect |
+| --- | --- |
+| `off` | No listener. Previously cached controls are disabled. |
+| `demo` | A virtual **EV Charger Demo** in Homebridge. No listener or hardware. |
+| `inspect` | An authenticated listener for setup while unplugged. It **denies** charging authorizations and rejects Home writes. |
+| `manual` | Explicitly enabled Home control. Only a pending Home start tag or an explicitly allowed local tag can authorize a new transaction. |
+
+The plugin sends no automatic Start on connection, scheduling, power loss or recovery. It never writes charging profiles, firmware, current limits, authorization configuration or device schedules. It can respond to an explicitly permitted local tag without a Home tap. Whether existing automatic charging can be preserved with OCPP enabled depends on the wallbox configuration and must be tested.
+
+## Evidence and limitations
+
+- Automated checks use real Homebridge libraries, a simulated charge point, a temporary TLS endpoint on loopback and an offline installation of the packed module. See [the workflow](https://github.com/eladhay/homebridge-teltocharge/actions/workflows/verify.yml) and [test instructions](DEVELOPMENT.md).
+- A command acknowledgement alone cannot confirm the session. A timeout returns an error to Home. An accepted request may still complete later. No command is replayed automatically.
+- A reconnect discards the transaction ID. If the wallbox then reports charging, the plugin can report that state but cannot stop the session without a verified transaction. Use the car’s controls. Session recovery across process restarts is outside this preview.
+- The test fixture targets the EVC121 family with v1.16.6. The actual OCPP identity strings, credential format, trust chain, fresh status reporting, session restart with a connected cable and automatic charging during bridge downtime remain unverified. This project implements a limited OCPP subset and has no vendor, Homebridge or HOOBS certification.
+
+[Teltonika product families](https://wiki.teltonika-energy.com/view/TeltoCharge_product_codes) · [TeltoCharge connectivity](https://wiki.teltonika-energy.com/view/22_kW_TeltoCharge_Functionalities) · [EVC1 firmware notes](https://wiki.teltonika-energy.com/view/Firmware) · [OCPP security](https://openchargealliance.org/ocpp-info-whitepapers/ocpp-1-6-security-whitepaper-4th-edition/)

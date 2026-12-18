@@ -1,0 +1,68 @@
+# Mac mini setup and recovery
+
+The first target is a Mac mini running Homebridge 2.5.1. The charger initiates the connection to the Mac. A Wi-Fi connection to an access point alone does not establish that the charger can reach the Mac or trust its certificate. Bluetooth on another host does not participate in this design.
+
+## Start without a charger
+
+1. Try the [standalone demo](../demo/TeltoCharge.html). No Homebridge installation is required.
+2. For a developer check, follow [Development](../DEVELOPMENT.md). Run `npm run check`. It exercises Homebridge discovery and accessory handlers in a temporary environment. It uses no live config or pairing.
+3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.1.tgz`. The tarball includes its WebSocket dependency.
+4. Add the following platform entry to the lab instance's `platforms` array. Use a separate bridge identity for lab tests. Start that instance. The demo outlet starts ready and reacts to both switch directions. The browser demo is independent and lets you select more sample states.
+
+```json
+{
+  "platform": "TeltoCharge",
+  "name": "EV Charger",
+  "mode": "demo"
+}
+```
+
+The built-in Homebridge configuration form reads [config.schema.json](../config.schema.json). The real station uses a different accessory identity from the demo. Changing a mode takes effect on bridge startup. A cached disabled accessory may remain visible but will reject reads and writes. Avoid linking this preview to any unattended automation.
+
+## Before a supervised network test
+
+**Keep the cable disconnected from the car.** Connecting to this plugin makes it the station’s management server. Even inspection can interfere with automatic plug-in charging. Plan a short, attended test away from any scheduled charge. Keep the original app, local access and a rollback available.
+
+- Verify the owner’s approval, the installed Homebridge and Node versions, a restorable Homebridge backup and an isolated child bridge. Preserve existing bridges and pairing identities. Do not install into a working server just to try the browser demo.
+- Record original authorization, OCPP, current, load management and schedule settings locally. Check how the car normally behaves on plug-in. Leave vehicle scheduling and all electrical limits alone.
+- Choose a stable address on one trusted private interface of the Mac. Confirm local routing from the charger network. Use a certificate with the matching host name or IP in its subject alternative names. Confirm the wallbox trusts the issuer and supports TLS with Basic authentication. Never forward this port or disable certificate validation.
+- Establish how the station represents its OCPP password. The plugin checks the SHA-256 digest of the actual decoded Basic password bytes. Use a separate high-entropy random secret of at least 16 bytes. Some clients treat a displayed string as hex. Verify the format before provisioning. Do not use a personal password.
+
+### Local binding
+
+The files belong to the Homebridge service account under `<Homebridge storage>/teltocharge/`. The directory must be private (`0700`). Each file must be a regular file owned by that account with mode `0600`. Include the TLS server certificate chain in `cert.pem`, the corresponding private key in `key.pem` and the binding in `connection.json`. Keep all three files out of Git, screenshots and ordinary plugin settings.
+
+This example is deliberately incomplete. The loopback address is for local tests only. The password hash and station identifiers must be supplied privately. The server never needs an XPENG login.
+
+```json
+{
+  "mode": "inspect",
+  "bindAddress": "127.0.0.1",
+  "port": 9443,
+  "identity": "SAMPLE-OCPP",
+  "serial": "SAMPLE-121",
+  "passwordHash": "<64 lowercase hexadecimal characters>",
+  "allowedTags": []
+}
+```
+
+In Plugin Config set **Connection**, **Bridge IPv4 address** and **Secure OCPP port** to match the private file. Use the chosen private address on the Mac for a physical pilot. The plugin refuses wildcard addresses, mismatched settings, missing files and insufficiently private permissions. Only the controlled test harness uses a throwaway certificate.
+
+### First supervised check
+
+1. Use `inspect` with the car unplugged. Start the isolated child bridge only after approval. Keep the station disconnected until the secure listener is ready. Nothing in the plugin enables OCPP on the charger.
+2. The intended server base URL is `wss://<trusted-host>:<port>/ocpp/`. The charger must append the case-sensitive identity, use it as the Basic username, and negotiate `ocpp1.6`. The plugin expects one authenticated connection and a matching BootNotification. Exact firmware behavior needs verification.
+3. Confirm that the listener accepts the device, then verify the unplugged status against the official app. A connection alone is insufficient. Generic model strings, a missing or mismatched serial, and unrecognized vendor names prevent verification. If the format differs, stop and review a sanitized example.
+4. Restore the original OCPP setting before connecting a vehicle. Confirm the prior app behavior. If anything is unclear, leave the bridge in `off`.
+
+### Physical controls require a separate test
+
+Manual control needs `manual` in both places. The enabled setting allows Home users and automations to operate a real charger. An empty authorization list permits only a fresh, explicit Home request. An existing plug-and-charge mode may require a verified local tag. Adding an allowed tag can authorize charging without a Home request. This plugin never sets `PlugAndChargeNoAuth`. Do not assume the original behavior survives enabling OCPP. See [Teltonika’s discussion of plug-in authorization](https://community.teltonika.lt/t/no-plug-and-chagre-function-with-ocpp-problems-with-authorisation-in-remote-connection/12555).
+
+Check a supervised start, car-side wait, charge, stop and restart without unplugging. Compare Home with the car and charger after each step, including power readings. Verify that charging does not begin early when the car is waiting. Test what happens if the bridge is unavailable before relying on an overnight session. Verify the expected current limit independently. Schedule and electrical settings are outside this plugin.
+
+Home requests wait up to 6.5 seconds. If the station already accepted a start, the original tag can still match one delayed transaction for up to 30 seconds from the tap on that connection. A timeout is uncertain. Check the vehicle before taking another action. Home can retain a stale tile after a disconnect. The plugin forgets the transaction ID and cannot safely stop a session it did not observe. Use the vehicle or wallbox controls.
+
+## Roll back
+
+First confirm the actual charging state independently and finish any needed stop using the manufacturer’s controls. Unplug once safe. Restore the wallbox’s previous OCPP and authorization settings in the original app before withdrawing the server. Verify the restored settings and ordinary behavior. Return the plugin to `off` in the isolated bridge and restart only that bridge with approval. Preserve prior pairings and the rollback backup until the original workflow has been checked.

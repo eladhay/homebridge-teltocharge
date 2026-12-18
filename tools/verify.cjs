@@ -1,0 +1,93 @@
+'use strict'
+
+// All test data, the npm cache and the installed plugin live in a disposable
+// directory. The only network exercise uses a synthetic station on loopback.
+const assert = require('node:assert/strict')
+const {execFileSync} = require('node:child_process')
+const {createHash} = require('node:crypto')
+const {mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync} = require('node:fs')
+const {tmpdir} = require('node:os')
+const {join, resolve} = require('node:path')
+const root = join(__dirname, '..')
+const manifest = require('../package.json')
+const lock = require('../package-lock.json')
+const schema = require('../config.schema.json')
+const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge')
+const allow = [
+  'package.json', 'config.schema.json', 'index.js', 'README.md', 'demo/TeltoCharge.html',
+  'lib/server.js', 'lib/simulator.js', 'lib/station.js',
+  'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md',
+  'docs/images/preview.png','docs/images/charging.png'
+]
+const wsFiles = [
+  'LICENSE', 'README.md', 'package.json', 'index.js', 'browser.js', 'wrapper.mjs',
+  'lib/buffer-util.js', 'lib/constants.js', 'lib/event-target.js', 'lib/extension.js',
+  'lib/limiter.js', 'lib/permessage-deflate.js', 'lib/receiver.js', 'lib/sender.js',
+  'lib/stream.js', 'lib/subprotocol.js', 'lib/validation.js', 'lib/websocket-server.js',
+  'lib/websocket.js'
+].map(name=>'node_modules/ws/'+name)
+
+function verify(tmp) {
+  const env = {PATH:process.env.PATH, HOME:tmp, TMPDIR:tmp, HOMEBRIDGE_ROOT:host,
+    npm_config_cache:join(tmp,'cache')}
+  const node = (args,extra={})=>execFileSync(process.execPath,args,{
+    cwd:root,env:{...env,...extra},timeout:90000,stdio:'inherit'
+  })
+  const npm = (...args)=>execFileSync('npm',[...args,'--offline','--no-audit','--no-fund',
+    '--ignore-scripts','--no-update-notifier'],{cwd:tmp,env,encoding:'utf8',timeout:45000})
+  const locked = lock.packages['node_modules/ws']
+  assert.equal(manifest.name,'homebridge-teltocharge')
+  assert.equal(manifest.private,true)
+  assert.equal(manifest.version,lock.version)
+  assert.deepEqual(manifest.dependencies,{ws:locked.version})
+  assert.deepEqual(manifest.bundleDependencies,['ws'])
+  assert.equal(locked.resolved,'https://registry.npmjs.org/ws/-/ws-'+locked.version+'.tgz')
+  assert.match(locked.integrity,/^sha512-[A-Za-z0-9+/]{86}==$/)
+  assert.equal(require('../node_modules/ws/package.json').version,locked.version)
+  assert.equal(schema.pluginAlias,'TeltoCharge')
+  assert.equal(schema.pluginType,'platform')
+  assert.equal(schema.singular,true)
+  assert.equal(schema.schema.properties.mode.default,'off')
+  assert.equal(schema.schema.properties.bindAddress.default,'127.0.0.1')
+  assert.equal(require(join(host,'package.json')).name,'homebridge')
+
+  const scripts = dir=>readdirSync(join(root,dir)).filter(f=>/\.c?js$/.test(f)).map(f=>join(dir,f))
+  const tests = scripts('test').filter(name=>name.endsWith('.test.cjs')).sort()
+  const packedTests = tests.filter(name=>/TELTO_PACKAGE|require\(['"]\.\/host\.cjs['"]\)/
+    .test(readFileSync(join(root,name),'utf8')))
+  for (const name of ['test/platform.test.cjs','test/loopback.test.cjs']) {
+    assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
+  }
+  for (const file of ['index.js',...scripts('lib'),...scripts('test'),...scripts('tools')]) {
+    node(['--check',file])
+  }
+  node(['tools/build-demo.cjs','--check'])
+  console.log('Source tests')
+  node(['--test',...tests])
+
+  const [pack] = JSON.parse(npm('pack',root,'--json'))
+  assert.equal(pack.name,manifest.name)
+  assert.equal(pack.version,manifest.version)
+  assert.deepEqual(pack.bundled,['ws'])
+  assert.deepEqual(pack.files.map(f=>f.path).sort(),[...allow,...wsFiles].sort())
+  const tarball = join(tmp,pack.filename)
+  const integrity = 'sha512-'+createHash('sha512').update(readFileSync(tarball)).digest('base64')
+  assert.equal(integrity,pack.integrity)
+  npm('install','--no-save','--engine-strict','--prefix',tmp,tarball)
+  const installed = join(tmp,'node_modules',manifest.name)
+  assert.equal(realpathSync(installed),installed)
+  for (const {path} of pack.files) {
+    const file = join(installed,path)
+    assert.equal(realpathSync(file),file)
+    assert.ok(readFileSync(file).equals(readFileSync(join(root,path))),path+' changed in package')
+  }
+  assert.equal(require.resolve('ws',{paths:[installed]}),join(installed,'node_modules/ws/index.js'))
+  console.log('Installed plugin tests via Homebridge PluginManager')
+  node(['--test',...packedTests],{TELTO_PACKAGE:installed})
+  console.log(JSON.stringify({verified:pack.id,files:pack.files.length,integrity,
+    offlineInstall:true,homebridge:require(join(host,'package.json')).version}))
+}
+
+const tmp = realpathSync(mkdtempSync(join(tmpdir(),'telto-verify-')))
+try { verify(tmp) }
+finally { rmSync(tmp,{recursive:true,force:true}) }

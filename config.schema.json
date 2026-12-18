@@ -1,0 +1,47 @@
+{
+  "pluginAlias": "TeltoCharge",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Private preview. Demo is isolated. An OCPP server can affect automatic charging even with Home controls disabled. Leave OCPP off until commissioning.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "name",
+      "mode"
+    ],
+    "properties": {
+      "name": {
+        "type": "string",
+        "title": "Accessory name",
+        "default": "EV Charger",
+        "minLength": 1,
+        "maxLength": 48
+      },
+      "mode": {
+        "type": "string",
+        "title": "Connection",
+        "enum": [
+          "off",
+          "demo",
+          "inspect",
+          "manual"
+        ],
+        "default": "off",
+        "description": "Demo uses a virtual car. Inspect denies charging authorizations. Manual requires a separate local binding and permission file."
+      },
+      "bindAddress": {
+        "type": "string",
+        "title": "Bridge IPv4 address",
+        "default": "127.0.0.1",
+        "description": "For a supervised test only. A single private interface on the bridge."
+      },
+      "port": {
+        "type": "integer",
+        "title": "Secure OCPP port",
+        "default": 9443,
+        "minimum": 1024,
+        "maximum": 65535
+      }
+    }
+  }
+}

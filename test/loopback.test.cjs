@@ -1,0 +1,122 @@
+'use strict'
+const assert=require('node:assert/strict')
+const {test}=require('node:test')
+const {execFileSync}=require('node:child_process')
+const {once}=require('node:events')
+const fs=require('node:fs')
+const {join}=require('node:path')
+const {tmpdir}=require('node:os')
+const {randomBytes,createHash}=require('node:crypto')
+const net=require('node:net')
+const WebSocket=require('ws')
+const {runtime}=require('./host.cjs')
+
+async function freePort() {
+  const server=net.createServer()
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const port=server.address().port
+  await new Promise(resolve=>server.close(resolve))
+  return port
+}
+function credentials(t) {
+  const tmp=fs.mkdtempSync(join(tmpdir(),'telto-test-'))
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}))
+  const dir=join(tmp,'teltocharge')
+  fs.mkdirSync(dir,{mode:0o700})
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+    '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1',
+    '-keyout','key.pem','-out','cert.pem'],{cwd:dir,stdio:'pipe',timeout:15000})
+  for (const file of ['key.pem','cert.pem']) fs.chmodSync(join(dir,file),0o600)
+  const ca=fs.readFileSync(join(dir,'cert.pem'))
+  const password=randomBytes(20).toString('hex')
+  const passwordHash=createHash('sha256').update(password).digest('hex')
+  const serial='SAMPLE-121',identity='SAMPLE-OCPP'
+  return {tmp,dir,password,passwordHash,serial,identity,ca}
+}
+test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24000},async t=>{
+  const {tmp,dir,password,passwordHash,serial,identity,ca}=credentials(t)
+  const port=await freePort()
+  const config={mode:'manual',bindAddress:'127.0.0.1',port}
+  const file=join(dir,'connection.json')
+  fs.writeFileSync(file,JSON.stringify({...config,serial,identity,passwordHash,allowedTags:['SCHEDULE']}),{mode:0o600})
+  const h=await runtime()
+  t.after(h.close)
+  h.api.user.setStoragePath(tmp)
+  const p=h.launch(config)
+  assert.ok(p.connection,h.messages.join(' '))
+  await p.connection.ready
+  const url='wss://127.0.0.1:'+port+'/ocpp/'+identity
+  const client=(secret=password,suffix='',protocol='ocpp1.6')=>new WebSocket(url+suffix,protocol,
+    {ca,auth:identity+':'+secret,handshakeTimeout:2000})
+  await Promise.all([client('incorrect-password'),client(password,'b'),client(password,'','ocpp2.0.1')]
+    .map(wrong=>assert.rejects(once(wrong,'open'),/403/)))
+  const tile=h.home(h.accessories[0])
+  await assert.rejects(tile.read())
+  const ws=client()
+  t.after(()=>ws.terminate())
+  await once(ws,'open')
+  const send=message=>ws.send(JSON.stringify(message))
+  const next=async()=>JSON.parse((await once(ws,'message',{signal:AbortSignal.timeout(2500)}))[0].toString())
+  let seq=0
+  const call=async(name,payload)=>{
+    const id=String(++seq)
+    send([2,id,name,payload])
+    const result=await next()
+    assert.deepEqual(result.slice(0,2),[3,id])
+    return result[2]
+  }
+  const boot={chargePointVendor:'Teltonika Energy',chargePointModel:'TeltoCharge_EVC121',
+    chargePointSerialNumber:serial,firmwareVersion:'1.16.6'}
+  const stamp=()=>new Date().toISOString()
+  const status=name=>call('StatusNotification',{connectorId:1,status:name,errorCode:'NoError',timestamp:stamp()})
+  assert.equal((await call('BootNotification',boot)).status,'Accepted')
+  await status('Preparing')
+  assert.deepEqual(await tile.read(),[false,false])
+  const start=tile.write(true)
+  const request=await next()
+  assert.equal(request[2],'RemoteStartTransaction')
+  assert.deepEqual(Object.keys(request[3]).sort(),['connectorId','idTag'])
+  const {idTag}=request[3]
+  send([3,request[1],{status:'Accepted'}])
+  assert.equal((await call('Authorize',{idTag})).idTagInfo.status,'Accepted')
+  assert.deepEqual(await tile.read(),[false,false])
+  await status('SuspendedEV')
+  const tx=await call('StartTransaction',{connectorId:1,idTag,meterStart:500,timestamp:stamp()})
+  await start
+  assert.equal(tx.idTagInfo.status,'Accepted')
+  assert.deepEqual(await tile.read(),[true,false])
+  await status('Charging')
+  assert.deepEqual(await tile.read(),[true,true])
+  const stop=tile.write(false)
+  const req=await next()
+  assert.deepEqual(req.slice(2),['RemoteStopTransaction',{transactionId:tx.transactionId}])
+  send([3,req[1],{status:'Accepted'}])
+  await call('StopTransaction',{transactionId:tx.transactionId,meterStop:550,timestamp:stamp()})
+  await status('Finishing')
+  await stop
+  assert.deepEqual(await tile.read(),[false,false])
+  await status('Available')
+  await status('Preparing')
+  const local=await call('StartTransaction',{connectorId:1,idTag:'SCHEDULE',meterStart:551,timestamp:stamp()})
+  assert.equal(local.idTagInfo.status,'Accepted')
+  await status('SuspendedEV')
+  assert.deepEqual(await tile.read(),[true,false])
+  await status('Charging')
+  assert.deepEqual(await tile.read(),[true,true])
+  const closed=once(ws,'close')
+  ws.close()
+  await closed
+  await new Promise(r=>setTimeout(r,25))
+  await assert.rejects(tile.read())
+  await assert.rejects(tile.write(false))
+  for (const secret of [password,passwordHash,serial,idTag,identity]) assert.ok(!h.messages.join('').includes(secret))
+  h.close()
+  // A configuration editor alone cannot change the host permission.
+  const changed=await runtime()
+  assert.equal(changed.launch({...config,mode:'inspect'}).connection,undefined)
+  fs.chmodSync(file,0o644)
+  const permissive=await runtime()
+  assert.equal(permissive.launch(config).connection,undefined)
+  changed.close(); permissive.close()
+})

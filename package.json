@@ -1,0 +1,45 @@
+{
+  "name": "homebridge-teltocharge",
+  "version": "0.1.0-preview.1",
+  "private": true,
+  "repository": {"type":"git","url":"git+https://github.com/eladhay/homebridge-teltocharge.git"},
+  "homepage": "https://github.com/eladhay/homebridge-teltocharge#readme",
+  "bugs": {"url":"https://github.com/eladhay/homebridge-teltocharge/issues"},
+  "license": "UNLICENSED",
+  "description": "One local TeltoCharge wallbox in Apple Home. Private OCPP 1.6J preview.",
+  "main": "index.js",
+  "type": "commonjs",
+  "keywords": [
+    "homebridge-plugin",
+    "supports-hap",
+    "ocpp"
+  ],
+  "engines": {
+    "node": "^20.5.1 || ^22.12.0 || ^24 || ^26",
+    "homebridge": "^1.8.4 || ^2.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs",
+    "demo": "node tools/build-demo.cjs",
+    "check": "node tools/verify.cjs"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  },
+  "bundleDependencies": [
+    "ws"
+  ],
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "config.schema.json",
+    "README.md",
+    "SECURITY.md",
+    "DEVELOPMENT.md",
+    "CHANGELOG.md",
+    "docs/INSTALL.md",
+    "docs/images/preview.png",
+    "docs/images/charging.png",
+    "demo/TeltoCharge.html"
+  ]
+}
