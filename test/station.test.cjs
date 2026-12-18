@@ -22,6 +22,32 @@ function lab(options = {}) {
   const tick=ms=>{elapsed+=ms;s.tick()}
   return {s,call,status,start,stop,ack,tick,sent,view,stamp,ready(){call('BootNotification',boot);status('Preparing')}}
 }
+test('Unknown commands carry bounded diagnostics and cannot be retried on the same connection',async()=>{
+  for(const [response,reason] of [
+    [id=>[4,id,'FormationViolation','PRIVATE',{}],'CALLERROR FormationViolation'],
+    [id=>[4,id,'PRIVATE','PRIVATE',{details:'PRIVATE'}],'CALLERROR other'],
+    [id=>[3,id,{}],'missing result status'],
+    [id=>[3,id,{status:'PRIVATE'}],'unexpected result status'],
+    [id=>[2,id,'StatusNotification',{}],'invalid StatusNotification']
+  ]){
+    const {s,ready,call,sent,status}=lab()
+    ready()
+    const result=s.write(true)
+    call('Authorize',{idTag:'PRIVATE'})
+    s.receive(response(sent[0][1]))
+    await assert.rejects(result,e=>e.message==='unknown' && e.reason===reason && e.auth==='other' &&
+      !JSON.stringify(e).includes('PRIVATE'))
+    status('Preparing')
+    await assert.rejects(s.write(true),/unconfirmed/)
+    assert.equal(sent.length,1)
+    s.detach()
+  }
+  const {s,ready}=lab()
+  s.attach(()=>{throw Error('PRIVATE')})
+  ready()
+  await assert.rejects(s.write(true),e=>e.reason==='send failed' && e.auth==='none')
+  s.detach()
+})
 test('A car waiting for 01:00 can have a session without drawing power',()=>{
   const {s,ready,start,tick,status,sent}=lab()
   ready()

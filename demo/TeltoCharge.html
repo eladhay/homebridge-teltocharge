@@ -135,6 +135,9 @@ const STATUS = new Set(['Available','Preparing','Charging','SuspendedEV','Suspen
   'Finishing','Reserved','Unavailable','Faulted'])
 const activeStates = new Set(['Charging','SuspendedEV','SuspendedEVSE'])
 const badStates = new Set(['Faulted','Unavailable','Reserved'])
+const callErrors = new Set(['NotImplemented','NotSupported','InternalError','ProtocolError',
+  'SecurityError','FormationViolation','FormatViolation','PropertyConstraintViolation',
+  'OccurenceConstraintViolation','OccurrenceConstraintViolation','TypeConstraintViolation','GenericError'])
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const short = (value, size) => typeof value === 'string' && value.length > 0 && value.length <= size
 const when = t => typeof t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(t)
@@ -182,7 +185,7 @@ class Station {
 
   detach() {
     if (this.transaction) this.waitingBlocked=true
-    if (this.pending) this.finish('unknown')
+    if (this.pending) this.finish('unknown','disconnected')
     this.late=null
     this.stopCheck=null
     this.send=null
@@ -252,7 +255,7 @@ class Station {
       this.late={tag:p.tag,until:p.until}
     }
     if (p.type==='stop' && !p.observed) this.stopCheck={tx:p.tx,since:this.now()}
-    this.finish('unknown')
+    this.finish('unknown',p.accepted?'acknowledged without confirmation':p.observed?'transaction without acknowledgement':'timeout')
   }
 
   // A command has exactly one send site and one deadline. Never infer that
@@ -276,18 +279,18 @@ class Station {
       this.pending={type,tag,tx,id:frame[1],resolve,reject,timer,deadline,accepted:false,observed:false,
         until:this.clock()+AUTH_WINDOW_MS}
       this.publish()
-      try { this.send(frame) } catch { this.finish('unknown') }
+      try { this.send(frame) } catch { this.finish('unknown','send failed') }
     })
   }
 
-  finish(error) {
+  finish(error,reason) {
     const p=this.pending
     if (!p) return
     clearTimeout(p.timer)
     this.pending=null
     if (error==='unknown') this.blocked=!p.observed
     this.publish()
-    if (error) p.reject(Error(error))
+    if (error) p.reject(Object.assign(Error(error),{reason,auth:p.auth||'none'}))
     else p.resolve()
   }
 
@@ -295,7 +298,7 @@ class Station {
     const p=this.pending
     if (!p || !p.accepted || !p.observed) return
     const state=this.read()
-    if (this.clock()>=p.deadline) return this.finish('unknown')
+    if (this.clock()>=p.deadline) return this.finish('unknown','late confirmation')
     if (p.type==='start' && this.transaction && state.on===true) this.finish()
     if (p.type==='stop' && !this.transaction && state.on===false) this.finish()
   }
@@ -309,7 +312,9 @@ class Station {
         frame.length===5 && short(action,64) && typeof payload==='string' && object(frame[4]))
       const p=this.pending
       if (p?.id===id && !p.accepted) {
-        if (type===4 || !['Rejected','Accepted'].includes(action.status)) this.finish('unknown')
+        if (type===4) this.finish('unknown','CALLERROR '+(callErrors.has(action)?action:'other'))
+        else if (!['Rejected','Accepted'].includes(action.status))
+          this.finish('unknown',action.status===undefined?'missing result status':'unexpected result status')
         else if (action.status==='Rejected') this.finish('rejected')
         else { p.accepted=true; this.confirm() }
       }
@@ -349,7 +354,7 @@ class Station {
       this.late=this.stopCheck=null
       this.transaction=null
       this.replies.clear()
-      this.finish('unknown')
+      this.finish('unknown','new boot')
       reply=[3,id,{status:this.verified?'Accepted':'Rejected',currentTime:this.iso(),interval:60}]
     } else if (!this.verified) {
       reply=error('SecurityError')
@@ -363,7 +368,7 @@ class Station {
           this.initialStatus=false
           this.last=null
           this.late=null
-          this.finish('unknown')
+          this.finish('unknown','invalid '+action)
         }
         reply=error('FormationViolation')
       }
@@ -401,6 +406,8 @@ class Station {
       case 'Heartbeat': return {currentTime:this.iso()}
       case 'StatusNotification': return this.status(p)
       case 'Authorize':
+        if (this.pending?.type==='start')
+          this.pending.auth=!this.validTag(p.idTag)?'invalid':this.pending.tag===p.idTag?'matched':'other'
         check(this.validTag(p.idTag))
         return {idTagInfo:info(this.allowed(p.idTag))}
       case 'StartTransaction': return this.start(p)
@@ -435,7 +442,7 @@ class Station {
         this.plugFloor=Math.max(this.plugFloor,this.boundary)
         this.initialStatus=false
         this.late=this.last=null
-        this.finish('unknown')
+        this.finish('unknown','station fault transition')
       }
       return {}
     }
@@ -462,10 +469,10 @@ class Station {
       this.plugFloor=Math.max(this.plugFloor,timestamp)
       this.late=null
     }
-    if (badStates.has(status)) this.finish('unknown')
+    if (badStates.has(status)) this.finish('unknown','connector unavailable')
     if (status==='Available') {
       this.waitingBlocked=false
-      if (this.pending && (this.pending.type==='start' || !this.pending.observed)) this.finish('unknown')
+      if (this.pending && (this.pending.type==='start' || !this.pending.observed)) this.finish('unknown','connector available')
       this.transaction=this.stopCheck=null
       this.blocked=false
     }
@@ -520,7 +527,7 @@ class Station {
     if (this.last?.status==='Finishing') this.last.afterStop=true
     if (activeStates.has(this.last?.status)) this.last=null
     if (this.pending?.type==='stop' && p.transactionId===this.pending.tx) this.pending.observed=true
-    else this.finish('unknown')
+    else this.finish('unknown','unexpected stop')
     return {}
   }
 }

@@ -6,7 +6,7 @@ The first target is a Mac mini running Homebridge 2.5.1. The charger initiates t
 
 1. Try the [standalone demo](../demo/TeltoCharge.html). No Homebridge installation is required.
 2. For a developer check, follow [Development](../DEVELOPMENT.md). Run `npm run check`. It exercises Homebridge discovery and accessory handlers in a temporary environment. It uses no live config or pairing.
-3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.4.tgz`. The tarball includes its WebSocket dependency.
+3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.5.tgz`. The tarball includes its WebSocket dependency.
 4. Add the following platform entry to the lab instance's `platforms` array. Use a separate bridge identity for lab tests. Start that instance. The demo outlet starts ready and reacts to both switch directions. The browser demo is independent and lets you select more sample states.
 
 ```json

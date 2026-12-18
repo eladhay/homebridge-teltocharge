@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.0-preview.5
+
+- Distinguishes a declined operation from a lost connection. Records bounded command and authorization outcomes without message contents or identifiers.
+- Requests fresh connector status five seconds after identification when the first report is missing. Preserves the one-command limit and requires an observed transaction before confirming Start.
+
 ## 0.1.0-preview.4
 
 - Allows an explicit paired Start request after a fresh Finishing report when native mode is confirmed and no open transaction is known. Adds simulator coverage for faults, stale state, blocked duplicate sessions and the first manual request after commissioning.

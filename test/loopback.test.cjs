@@ -55,6 +55,7 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   const paired={isAuthenticated:()=>true}
   const authDenied=code=>code===h.api.hap.HAPStatus.INSUFFICIENT_AUTHORIZATION
   const unavailable=code=>code===h.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE
+  const disallowed=code=>code===h.api.hap.HAPStatus.NOT_ALLOWED_IN_CURRENT_STATE
   async function denyUnpaired(value) {
     // The HAP write context is not a connection, even if it has a similar shape.
     for (const connection of [undefined,{}, {isAuthenticated:()=>false},
@@ -91,8 +92,8 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
     assert.deepEqual(await tile.read(),[false,false])
     assert.deepEqual([tile.on.value,tile.use.value],[false,false])
     assert.equal(p.connection.station.read().on,null)
-    await assert.rejects(tile.write(false,paired),unavailable)
-    await assert.rejects(tile.write(true,paired),unavailable)
+    await assert.rejects(tile.write(false,paired),disallowed)
+    await assert.rejects(tile.write(true,paired),disallowed)
   }
   await status('Faulted')
   await assert.rejects(tile.read())
@@ -100,6 +101,20 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   assert.deepEqual(await tile.read(),[false,false])
   await denyUnpaired(true)
   assert.deepEqual(await tile.read(),[false,false])
+  const rejected=assert.rejects(tile.write(true,paired),disallowed)
+  const declined=await next()
+  send([3,declined[1],{status:'Rejected'}])
+  await rejected
+  assert.deepEqual(await tile.read(),[false,false])
+  const failed=assert.rejects(tile.write(true,paired),unavailable)
+  const bad=await next()
+  send([4,bad[1],'InternalError','sensitive details',{idTag:bad[3].idTag}])
+  await failed
+  assert.ok(h.messages.some(x=>x.includes('Reason CALLERROR InternalError. Authorization none.')))
+  for(const secret of [bad[3].idTag,'sensitive details']) assert.ok(!h.messages.join('').includes(secret))
+  await assert.rejects(tile.write(true,paired),disallowed)
+  await status('Available')
+  await status('Preparing')
   const start=tile.write(true,paired)
   const request=await next()
   assert.equal(request[2],'RemoteStartTransaction')
