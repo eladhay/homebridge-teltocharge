@@ -171,6 +171,8 @@ class Station {
     this.counter=0
     this.transactions=new Map()
     this.blocked=false
+    this.unsupportedStart=false
+    this.meterReference=false
     this.detach()
   }
 
@@ -221,10 +223,10 @@ class Station {
     return {
       status:this.stationFault ? 'Faulted' : status,
       on, inUse:usable ? status==='Charging' : null,
-      canStart:!!(usable && this.manual && !lock && !known &&
+      canStart:!!(usable && this.manual && !lock && !known && !this.unsupportedStart && !this.meterReference &&
         (status==='Preparing' || waiting || (status==='Finishing' && (row.afterStop || this.nativePlug)) ||
           (row.afterStop && this.nativePlug && status==='SuspendedEVSE'))),
-      canStop:!!(usable && this.manual && !lock && known && !idle),
+      canStop:!!(usable && this.manual && !lock && known && !this.transaction.unsupportedStop && !idle),
       pending:this.pending?.type || null, uncertain:this.blocked
     }
   }
@@ -312,7 +314,15 @@ class Station {
         frame.length===5 && short(action,64) && typeof payload==='string' && object(frame[4]))
       const p=this.pending
       if (p?.id===id && !p.accepted) {
-        if (type===4) this.finish('unknown','CALLERROR '+(callErrors.has(action)?action:'other'))
+        // A correlated unsupported action is a definitive refusal. Keep live
+        // telemetry available, but suppress duplicates until the cable or
+        // transaction changes. A conflicting transaction remains uncertain.
+        if (type===4 && !p.observed && (action==='NotSupported' || action==='NotImplemented')) {
+          if (p.type==='start') this.unsupportedStart=true
+          else if (this.transaction?.id===p.tx) this.transaction.unsupportedStop=true
+          this.finish('unsupported',action)
+        }
+        else if (type===4) this.finish('unknown','CALLERROR '+(callErrors.has(action)?action:'other'))
         else if (!['Rejected','Accepted'].includes(action.status))
           this.finish('unknown',action.status===undefined?'missing result status':'unexpected result status')
         else if (action.status==='Rejected') this.finish('rejected')
@@ -414,7 +424,10 @@ class Station {
       case 'StopTransaction': return this.stop(p)
       case 'MeterValues':
         check(p.connectorId===1 && Array.isArray(p.meterValue))
-        if (!this.transaction && p.transactionId!=null) this.waitingBlocked=true
+        if (!this.transaction && p.transactionId!=null) {
+          this.waitingBlocked=true
+          this.meterReference=true
+        }
         // Meter values can be historical. Never use them to refresh the cable,
         // infer a transaction ID, or authorize a subsequent Home command.
         return {}
@@ -472,6 +485,8 @@ class Station {
     if (badStates.has(status)) this.finish('unknown','connector unavailable')
     if (status==='Available') {
       this.waitingBlocked=false
+      this.unsupportedStart=false
+      this.meterReference=false
       if (this.pending && (this.pending.type==='start' || !this.pending.observed)) this.finish('unknown','connector available')
       this.transaction=this.stopCheck=null
       this.blocked=false
@@ -500,6 +515,8 @@ class Station {
     const result={transactionId:id,idTagInfo:info(valid)}
     remember(this.transactions,key,result)
     if (valid) {
+      this.unsupportedStart=false
+      this.meterReference=false
       this.plugStoppedAt=null
       this.plugFloor=Math.max(this.plugFloor,t)
       this.lastEvent=Math.max(this.lastEvent,t)

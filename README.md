@@ -4,9 +4,9 @@
 
 Check charging status and request a session start or stop from one Apple Home accessory. On supported firmware, [native plug and charge](docs/INSTALL.md#native-plug-and-charge) lets a driver plug in without a card or a Home tap. The car keeps its own schedule and battery target. No XPENG account, Bluetooth adapter or separate HOOBS box is required by the plugin.
 
-**Private preview · 0.1.0-preview.5** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
+**Private preview · 0.1.0-preview.6** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
 
-The demo works offline. A physical EVC121 has connected securely and reported status. Live Home display, session control and overnight behavior require separate checks. **Leave OCPP off on the real charger while trying the demo.** Connecting any OCPP server can change plug-in authorization.
+The demo works offline. A physical EVC121 connected securely and reported status. A paired Apple Home request reached the station. The station returned `NotSupported` for Start while already plugged in and reporting `Finishing` after card-free mode was enabled. Live Start, Stop and overnight charging remain unverified. The demo needs no change to the real charger.
 
 ## Try it in a browser
 
@@ -52,6 +52,7 @@ The plugin sends no automatic Start on connection, scheduling, power loss or rec
 
 - Automated checks use real Homebridge libraries, a simulated charge point, a temporary TLS endpoint on loopback and an offline installation of the packed module. See [the workflow](https://github.com/eladhay/homebridge-teltocharge/actions/workflows/verify.yml) and [test instructions](DEVELOPMENT.md).
 - A command acknowledgement alone cannot confirm the session. A timeout returns an error to Home. An accepted request may still complete later. No command is replayed automatically.
+- A matching `NotSupported` or `NotImplemented` reply without a conflicting transaction fails the write while retaining fresh readings. Home can briefly show an error. Duplicate Start taps are suppressed until a fresh Available report or an observed new session. An unsupported Stop is suppressed for that transaction. These guards live in the child process.
 - A reconnect discards the transaction ID. If the wallbox then reports charging, the plugin can report that state but cannot stop the session without a verified transaction. Use the car’s controls. Session recovery across process restarts is outside this preview.
 - The test fixture targets the EVC121 family with v1.16.6. Level 2 authentication, a local TLS chain and fresh reports have been observed on a physical station. Test session restart, power recovery and bridge downtime before depending on automatic charging. This project implements a limited OCPP subset and has no vendor, Homebridge or HOOBS certification.
 

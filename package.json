@@ -1,6 +1,6 @@
 {
   "name": "homebridge-teltocharge",
-  "version": "0.1.0-preview.5",
+  "version": "0.1.0-preview.6",
   "private": true,
   "repository": {"type":"git","url":"git+https://github.com/eladhay/homebridge-teltocharge.git"},
   "homepage": "https://github.com/eladhay/homebridge-teltocharge#readme",

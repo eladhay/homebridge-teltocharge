@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.6
+
+- Keeps fresh Home readings available when the station explicitly reports an unsupported action. The write still fails. Repeated taps cannot resend that Start until an unplug report or a confirmed session, or that Stop for the same transaction.
+- Adds regression tests for the observed refusal while Finishing, contradictory transaction evidence, fresh reads, lost connections, and the next cable session.
+- Requests a meter report once per connection for an untracked native pause or Finishing state. An unexpected transaction reference blocks a duplicate Start and can never supply a Stop ID.
+
 ## 0.1.0-preview.5
 
 - Distinguishes a declined operation from a lost connection. Records bounded command and authorization outcomes without message contents or identifiers.

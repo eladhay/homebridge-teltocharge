@@ -111,10 +111,20 @@ module.exports=function register(api) {
           if (error.message==='unknown') this.log.warn('Session command unconfirmed. Reason '+(error.reason||'state changed')+
             '. Authorization '+(error.auth||'none')+'. Check the car before any further action.')
           if (error.message==='rejected') this.log.warn('The station declined the Home request.')
+          if (error.message==='unsupported') this.log.warn((value?'Start':'Stop')+
+            ' unsupported. Station returned '+error.reason+'. No automatic retry.')
           if (error.message==='unconfirmed') this.log.warn('No command sent. Check connector and session status.')
           if (error.message==='busy') throw new HapStatusError(H.RESOURCE_BUSY)
-          if (error.message==='rejected' || (error.message==='unconfirmed' && station.read().inUse!==null))
+          if (['unsupported','rejected','unconfirmed'].includes(error.message) && station.read().inUse!==null) {
+            // HAP caches the write error on the characteristic. Restore only
+            // a current reading after HAP delivers the failed write to Home.
+            setImmediate(()=>{
+              if (this.stopped) return
+              const current=station.read()
+              if (!current.pending) refresh(current)
+            })
             throw new HapStatusError(H.NOT_ALLOWED_IN_CURRENT_STATE)
+          }
           throw unavailable()
         }
       })
