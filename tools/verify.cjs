@@ -14,7 +14,7 @@ const lock = require('../package-lock.json')
 const schema = require('../config.schema.json')
 const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge')
 const allow = [
-  'package.json', 'config.schema.json', 'index.js', 'README.md', 'demo/TeltoCharge.html',
+  'package.json', 'config.schema.json', 'index.js', 'README.md', 'LICENSE', 'demo/TeltoCharge.html',
   'lib/server.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
   'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js',
   'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
@@ -47,6 +47,13 @@ function verify(tmp) {
   assert.equal(manifest.name,'homebridge-teltocharge')
   assert.equal(manifest.private,true)
   assert.equal(manifest.version,lock.version)
+  assert.equal(manifest.version,lock.packages[''].version)
+  assert.equal(manifest.license,'MIT')
+  assert.equal(lock.packages[''].license,manifest.license)
+  assert.deepEqual(manifest.author,{name:'Elad Hayun (eladhay)',url:'https://github.com/eladhay'})
+  const license=readFileSync(join(root,'LICENSE'),'utf8')
+  assert.ok(license.startsWith('MIT License\n\nCopyright (c) 2026 '+manifest.author.name+'\n\n'))
+  assert.ok(license.includes('Permission is hereby granted') && license.includes('THE SOFTWARE IS PROVIDED "AS IS"'))
   const ui=lock.packages['node_modules/@homebridge/plugin-ui-utils']
   assert.deepEqual(manifest.dependencies,{ws:locked.version,'@homebridge/plugin-ui-utils':ui.version})
   assert.deepEqual(manifest.bundleDependencies,['@homebridge/plugin-ui-utils','ws'])

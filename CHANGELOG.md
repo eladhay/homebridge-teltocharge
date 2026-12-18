@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.0-preview.10 · In development
+
+- Credits Elad Hayun (eladhay) and includes the MIT License in the package with the original dependency notices. Publication remains disabled for this private preview.
+
 ## 0.1.0-preview.9
 
 - Adds a seven-step Homebridge Plugin Config wizard with a separate virtual car, secure local provisioning, a phone field guide, read-only diagnostics, access choices and Apple Home pairing instructions. Existing pairing identities are preserved.

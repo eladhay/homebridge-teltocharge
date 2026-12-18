@@ -1,6 +1,6 @@
 {
   "name": "homebridge-teltocharge",
-  "version": "0.1.0-preview.9",
+  "version": "0.1.0-preview.10",
   "private": true,
   "repository": {
     "type": "git",
@@ -10,7 +10,11 @@
   "bugs": {
     "url": "https://github.com/eladhay/homebridge-teltocharge/issues"
   },
-  "license": "UNLICENSED",
+  "author": {
+    "name": "Elad Hayun (eladhay)",
+    "url": "https://github.com/eladhay"
+  },
+  "license": "MIT",
   "description": "One local TeltoCharge wallbox in Apple Home. Private OCPP 1.6J preview.",
   "main": "index.js",
   "type": "commonjs",
@@ -37,6 +41,7 @@
     "ws"
   ],
   "files": [
+    "LICENSE",
     "index.js",
     "lib/*.js",
     "config.schema.json",
