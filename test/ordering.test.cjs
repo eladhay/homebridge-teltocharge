@@ -144,3 +144,39 @@ for (const evidence of ['Charging','SuspendedEV']) {
     assert.equal(s.read().on,false)
   })
 }
+
+for(const phase of ['pending','accepted','late']){
+  test('Off cancels an unobserved '+phase+' Start and reports that Stop cannot be confirmed',async t=>{
+    const {s,sent,at,authorize,start,ack}=fixture(t)
+    const original=assert.rejects(s.write(true),/unknown/)
+    const {idTag}=sent[0][3]
+    if (phase!=='pending') ack()
+    if (phase==='late') at(6501)
+    assert.equal(authorize(idTag),'Accepted')
+    await assert.rejects(s.write(false),/unconfirmed/)
+    await original
+    assert.equal(s.read().uncertain,true)
+    ack()
+    assert.equal(authorize(idTag),'Invalid')
+    assert.equal(start(idTag).idTagInfo.status,'Invalid')
+    assert.equal(s.read().canStop,false)
+    assert.deepEqual(sent.map(msg=>msg[2]),['RemoteStartTransaction'])
+  })
+}
+
+test('A deliberate Off can use an observed session while the Start response is delayed',async t=>{
+  const {s,sent,start,stop,status,ack}=fixture(t)
+  const original=assert.rejects(s.write(true),/unknown/)
+  const {transactionId}=start(sent[0][3].idTag)
+  status('Charging')
+  const stopping=s.write(false)
+  stopping.catch(()=>{})
+  assert.deepEqual(sent.map(msg=>msg[2]),['RemoteStartTransaction','RemoteStopTransaction'])
+  assert.deepEqual(sent[1][3],{transactionId})
+  await original
+  s.receive([3,sent[0][1],{status:'Accepted'}])
+  assert.equal(s.read().pending,'stop')
+  ack();stop(transactionId);status('Finishing')
+  await stopping
+  assert.equal(s.read().on,false)
+})

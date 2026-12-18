@@ -2,7 +2,7 @@
   "pluginAlias": "TeltoCharge",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Private preview. Use the setup wizard in Homebridge UI. Inspect denies authorization. Keep the car unplugged while setting up.",
+  "headerDisplay": "Use Plugin Config in Homebridge UI or follow the separate HOOBS guide. Inspect denies authorization. Keep the car unplugged during setup.",
   "schema": {
     "type": "object",
     "required": [
@@ -33,7 +33,7 @@
         "type": "string",
         "title": "Bridge IPv4 address",
         "default": "127.0.0.1",
-        "description": "For a supervised test only. A single private interface on the bridge."
+        "description": "A stable private IPv4 address on the same subnet as the wallbox."
       },
       "port": {
         "type": "integer",

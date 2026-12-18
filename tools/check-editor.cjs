@@ -87,7 +87,11 @@ async function verify(browser){
     assert.equal(await el('#tc-secret').count(),0)
     const text=await body.innerText()
     assert.ok(!text.includes('SAMPLE-TEST-000')&&(!secret||!text.includes(secret)))
-    if(target)await body.screenshot({path:join(target,'setup-'+id+'.png'),animations:'disabled'})
+    if(target) {
+      // Capture the resting view while keeping live keyboard navigation intact.
+      await body.evaluate(e=>e.ownerDocument.activeElement?.blur())
+      await body.screenshot({path:join(target,'setup-'+id+'.png'),animations:'disabled'})
+    }
   }
   try{
     await reload()
@@ -116,7 +120,9 @@ async function verify(browser){
     assert.ok(!JSON.stringify(staged).includes('SAMPLE-TEST-000'))
     blocks=staged;blocks[0]._bridge={username:'02:01:02:03:04:05',port:51931};save()
     const report=(v='1',connector='Available')=>bridgeFiles(join(storage,'teltocharge'),setup.state().revision).publishStatus({
-      listening:true,authenticated:true,identified:true,connector,nativeActive:setup.state().nativeNoAuth,
+      listening:true,authenticated:true,identified:true,connector,connectorAt:Date.now(),nativeActive:setup.state().nativeNoAuth,
+      offlineSettings:{LocalAuthorizeOffline:true,AllowOfflineTxForUnknownId:false,LocalAuthListEnabled:false,
+        AuthorizationCacheEnabled:null,LocalPreAuthorize:null},
       native:{value:v,readOnly:false,verified:true,state:'verified'}
     })
     report()
@@ -124,9 +130,14 @@ async function verify(browser){
     await capture('phone')
     await page.setViewportSize({width:390,height:1400});await capture('mobile')
     await page.setViewportSize({width:730,height:1250})
-    await click('step-4');await capture('checks')
+    await click('step-4')
+    await el('#tc-offline summary').click()
+    assert.deepEqual(await el('#tc-offline strong').allTextContents(),
+      ['Enabled','Disabled','Unknown','Disabled','Unknown'])
+    await capture('checks')
     report('1','Preparing')
     await el('.checkrow b').filter({hasText:'Preparing'}).waitFor({timeout:8000})
+    assert.ok(await el('#tc-offline').evaluate(e=>e.open))
     report()
     await click('step-5');await check('home');await check('card')
     await check('unplugged');await check('agree');await click('configure')
@@ -147,6 +158,7 @@ async function verify(browser){
     await capture('dark')
     for(const id of [0,1,2,3,4,5,6]){
       await click('step-'+id)
+      if(id===4) await el('#tc-offline summary').click()
       assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'mobile overflow '+id)
     }
     await click('step-1')

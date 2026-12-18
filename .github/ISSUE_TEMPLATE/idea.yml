@@ -1,0 +1,20 @@
+name: Suggest an improvement
+description: Describe an owner need or a documentation gap.
+title: "[Suggestion] "
+body:
+  - type: markdown
+    attributes:
+      value: Please use synthetic examples. Do not post passwords, pairing details, serial numbers, network information, screenshots or logs.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to do?
+      description: Include the host or editor step if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: How would you verify the result without a real charger?
+    validations:
+      required: true

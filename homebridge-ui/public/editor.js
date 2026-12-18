@@ -21,6 +21,31 @@
     if(mode==='manual'&&(!s.child||(!s.aligned&&!confirmed)))failure('REACTIVATE')
     return [{...prior,name:name.trim(),mode,...(live?{bindAddress:s.address,port:s.port}:{})}]
   }
+  const waitForStatus='Keep the car unplugged. Wait in Checks for a new Available report from the charger, then refresh. Access changes need a report no more than 15 seconds old.'
+  const connectorAge=l=>Number.isSafeInteger(l?.connectorAt) && l.connectorAt>0 &&
+    l.connectorAt<=l.at && l.at<=Date.now()?Date.now()-l.connectorAt:Infinity
+  function connectorLabel(l) {
+    const age=connectorAge(l)
+    return Number.isFinite(age)?'Charger report '+Math.ceil(age/1000)+' s ago':'Charger report age unknown'
+  }
+  function offlineDiagnostics(settings) {
+    const labels={
+      LocalAuthorizeOffline:'Local checks while offline',
+      AllowOfflineTxForUnknownId:'Unknown IDs allowed offline',
+      AuthorizationCacheEnabled:'Cached authorizations',
+      LocalAuthListEnabled:'Local authorization list',
+      LocalPreAuthorize:'Local checks before the server replies'
+    }
+    const rows=Object.entries(labels).map(([key,label])=>{
+      const value=settings?.[key]
+      const result=value===true?'Enabled':value===false?'Disabled':'Unknown'
+      return `<div class="copyLine"><div>${label}<code>${key}</code></div><strong>${result}</strong></div>`
+    })
+    return `<details id="tc-offline"><summary>Offline authorization settings · Read only</summary>
+      <p>These settings come from the charger. They cannot confirm how it will behave if the bridge goes offline.</p>
+      ${rows.join('')}
+      <small>Missing, unsupported or timed-out readings stay unknown. This check leaves all five settings unchanged.</small></details>`
+  }
   function problem(s) {
     const l=s.live
     if(!s.configured)return 'Create the local connection in Security first.'
@@ -45,11 +70,13 @@
     if(l.uncertain || (l.connector==='Charging'&&!l.canStop&&s.mode==='manual'))return 'The session is uncertain. Use the car to stop if needed. The plugin will not guess a transaction ID.'
     if(l.pending)return 'Waiting for the charger to confirm the last action. Avoid another tap.'
     if(l.connector!=='Available'&&s.mode==='inspect')return 'Inspect refuses charging. Unplug the car and wait for Available before enabling controls.'
+    if(l.connector==='Available'&&connectorAge(l)>15000)return waitForStatus
     return ''
   }
   const ready=s=>s.live?.connector==='Available'&&s.live.identified&&s.live.listening&&s.live.authenticated&&
-    !s.live.uncertain&&(!s.nativeNoAuth||s.live.native.verified===true||s.live.native.rebootRequired===true)&&!s.live.session&&!s.live.pending&&s.aligned&&s.child
-  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready};return}
+    connectorAge(s.live)<=15000&&!s.live.uncertain&&(!s.nativeNoAuth||s.live.native.verified===true||
+      s.live.native.rebootRequired===true)&&!s.live.session&&!s.live.pending&&s.aligned&&s.child
+  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,offlineDiagnostics};return}
 
   const host=window.homebridge
   const $=id=>document.getElementById('tc-'+id)
@@ -82,6 +109,7 @@
     IDENTITY:'Use 1–25 letters, digits, underscores or hyphens for the identity and serial number.',
     CERTIFICATE:'Certificate generation failed. Check that the Homebridge service can run OpenSSL or LibreSSL.',
     NEED_AVAILABLE:'Unplug the vehicle and wait for a fresh Available report with no pending session.',
+    FRESH_STATUS:waitForStatus,
     VERIFY:'Save the settings, assign a dedicated child bridge and check the unplugged charger before enabling control.',
     CONSENT:'Review and confirm the conditions for this action.',
     REBOOT:'Check the new value after a confirmed charger reboot. Restarting Homebridge alone is insufficient.',
@@ -230,11 +258,12 @@
         statusRow('Secure listener',html(s.address)+ ' · port '+html(s.port),l.listening,l.listening?'Listening':'Waiting')+
         statusRow('OCPP connection','Level 2 · encrypted and authenticated',l.authenticated,l.authenticated?'Connected':'Waiting')+
         statusRow('Charger identity','Teltonika EVC121 · model and serial',ok,ok?'Verified':'Waiting')+
-        statusRow('Connector 1','Reported by the charger',ok&&label!=='Unknown',label))+
+        statusRow('Connector 1',connectorLabel(l),ok&&label!=='Unknown'&&connectorAge(l)<=15000,label))+
       box(`<div class="split"><strong>${s.mode==='manual'?'Apple Home control':'Inspection only'}</strong>${button('refresh','Refresh','inline')}</div>
         <p>${l.session?'Session confirmed':l.connector==='Charging'?'Charger reports charging':'No confirmed session'} · ${l.canStop?'Stop available':l.canStart?'Start available':'Controls idle'}</p>
-        <small>${l.at?'Last report '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent report'} </small>`,'panel')+
+        <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>`,'panel')+
       msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
+      offlineDiagnostics(ok?l.offlineSettings:null)+
       (!s.child?msg('In Homebridge → Plugins → TeltoCharge, open Bridge Settings, enable a child bridge and save. The first addition requires one parent restart. Reopen Plugin Config afterward.'):'')+
       (!s.aligned&&s.mode==='manual'&&s.child?tick('reactivate','I verified the unplugged charger and approve reactivating this manual profile, including its existing card-free and tag permissions.'):'')+
       actions(go(3,'Phone'),(!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):''),go(5,'Review access →','primary'))
@@ -246,10 +275,11 @@
     const head=`<h3>Wallbox authorization</h3><p>${v?html(modes[v])+' · mode '+html(v):'No confirmed reading'}${n.readOnly?' · read only':''}</p>
       <small>${s.original!==null?'Original recorded mode '+html(s.original)+'. ':''}${s.live?.nativeActive?'Card-free authorization is active.':'Card-free authorization has not been confirmed.'}</small>`
     if(s.guard||n.rebootRequired) return box(head+
+      (s.guard?.attempt?`<p>Requested change from mode ${html(s.guard.from)} to mode ${html(s.guard.to)}.</p>`:'')+
       msg('The mode change needs verification. Check the charger and follow its approved reboot procedure if required. A Homebridge restart alone cannot prove a charger reboot.','attention')+
       (s.guard?.acknowledged?msg('Acknowledgment saved. Reconnect within five minutes for an independent mode read.'):
         `${tick('reboot','I verified a physical charger reboot, an unplugged cable and the displayed mode.')}
-        ${actions(button('ack','Confirm reboot and mode','',!free||!v||!n.rebootRequired))}`))
+        ${actions(button('ack','Confirm reboot and mode','',!s.guard?.attempt||!free||!v||!n.rebootRequired))}`))
     if(s.queued)return box(head+msg(s.queued.expired?'The request expired. Cancel it to continue.':'One change to mode '+html(s.queued.to)+' is queued for up to five minutes. Refresh to check the result.')+
       actions(button('cancel','Cancel queued request')))
     if(!n.verified||n.readOnly||!free||!s.allowDefaultId)return box(head+msg('Changes require a verified writable mode, card-free permission and an unplugged charger reporting Available.'))
@@ -271,7 +301,8 @@
         `<details><summary>Advanced waiting option</summary>${tick('waiting','Allow one explicit Start from SuspendedEVSE after the bridge observes the charger. Only use when no other session exists.',s.allowWaitingStart)}</details>`}
       ${s.nativeNoAuth?tick('restore','If withdrawing card-free access, I have restored the original device mode or deliberately chosen to keep it. The charger setting persists separately.') : ''}
       ${unplug()}${tick('agree','Apply the selected permissions to the private profile now. I will save the matching Homebridge settings and restart the child.')}
-      ${!can?msg('Return to Checks for a verified, unplugged connection before granting control.','attention'):''}
+      ${!can?msg(s.live?.connector==='Available'&&connectorAge(s.live)>15000?waitForStatus:
+        'Return to Checks for a verified, unplugged connection before granting control.','attention'):''}
       ${actions(button('configure','Apply and stage settings','primary',!!s.blocked))}`)+
       msg('Saving permissions does not write the wallbox mode. After restart, return here for any separate card-free change. Restore the original charger mode before withdrawing permissions.')+
       actions(go(4,'Checks'),go(6,'Pair in Home →','primary'))
@@ -307,6 +338,7 @@
   }
   function draw(n=screen,keep=false) {
     clearTimeout(refresh)
+    const diagnostics=n===4&&$('offline')?.open
     if(!keep)note()
     screen=n
     const header=$('connection')
@@ -317,6 +349,7 @@
       (!s.configured&&i>2)||(i===2&&!s.configured&&!draft.serial))).join('')
     $('nav').querySelector('.here')?.setAttribute('aria-current','step')
     view.innerHTML=[welcome,bridge,security,phone,checks,access,home,demo,help][n]()
+    if(diagnostics)$('offline').open=true
     if(n===4)refresh=setTimeout(poll,5000)
     if(!keep){
       const h=view.querySelector('h2,h1')
@@ -484,6 +517,7 @@
       if(op==='request'&&!yes('consent'))failure('CONSENT')
       if(op==='ack'&&!yes('reboot'))failure('REBOOT')
       s=await write(op,{from:value,to:action.slice(7),actual:value,allowCableAccess:yes('consent'),
+        attempt:op==='ack'?s.guard?.attempt:op==='cancel'?s.queued?.attempt:undefined,
         unplugged:yes('consent')||yes('reboot'),rebootConfirmed:yes('reboot')})
       draw(4)
       note(op==='request'?'One change requested. Wait for readback, then review Access.':
@@ -496,6 +530,9 @@
       for(const id of ['card','waiting']) if($(id))$(id).checked=false
     }
   })
+  $('view').addEventListener('toggle',event=>{
+    if(event.target.tagName==='DETAILS')host.fixScrollHeight?.()
+  },true)
   document.getElementById('tc').addEventListener('click',async event=>{
     const button=event.target.closest('button[data-action]')
     if(!button||!s||busy||button.disabled)return

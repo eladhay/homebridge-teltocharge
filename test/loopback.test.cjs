@@ -260,7 +260,7 @@ test('Native mode uses a short-lived private permit once, over TLS, then admits 
   const send=frame=>ws.send(JSON.stringify(frame))
   send([2,'boot','BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',chargePointSerialNumber:serial}])
   assert.equal((await next())[2].status,'Accepted')
-  send([2,'ready','StatusNotification',{connectorId:1,status:'Preparing',errorCode:'NoError'}])
+  send([2,'ready','StatusNotification',{connectorId:1,status:'Available',errorCode:'NoError'}])
   assert.deepEqual(await next(),[3,'ready',{}])
   const first=await next()
   assert.deepEqual(first.slice(2),['GetConfiguration',{key:[key]}])

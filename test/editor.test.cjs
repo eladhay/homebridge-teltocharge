@@ -7,7 +7,7 @@ const {tmpdir}=require('node:os')
 const {fork}=require('node:child_process')
 const {once}=require('node:events')
 const root=process.env.TELTO_PACKAGE||join(__dirname,'..')
-const {build,blocks,problem,ready}=require(join(root,'homebridge-ui/public/editor.js'))
+const {build,blocks,problem,ready,connectorLabel,offlineDiagnostics}=require(join(root,'homebridge-ui/public/editor.js'))
 
 test('The editor preserves child settings and prevents a stale or unconfirmed manual activation',()=>{
   const child={username:'00:11:22:33:44:55',port:45678}
@@ -23,13 +23,41 @@ test('The editor preserves child settings and prevents a stale or unconfirmed ma
     bindAddress:s.address,port:s.port}])
   assert.deepEqual(build([],s,'demo','Charger'),[{platform:'TeltoCharge',mode:'demo',name:'Charger'}])
   assert.equal(prior.mode,'off')
-  const live={listening:true,authenticated:true,identified:true,connector:'Available',native:{state:'failed'}}
+  const live={listening:true,authenticated:true,identified:true,connector:'Available',native:{state:'failed'},
+    connectorAt:Date.now(),at:Date.now()}
   const state={...s,aligned:true,nativeNoAuth:true,live}
   assert.match(problem(state),/Unable to read/)
   assert.equal(ready(state),false)
   assert.match(problem({...state,live:null}),/No recent/)
   assert.match(problem({...state,live:{...live,native:{},connector:'Charging'}}),/uncertain/)
   assert.equal(ready({...state,live:{...live,native:{verified:true}}}),true)
+})
+
+test('A recent bridge update cannot refresh an old connector reading in the editor',t=>{
+  const now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const state={aligned:true,child:true,configured:true,mode:'inspect'}
+  const live={at:now,listening:true,authenticated:true,identified:true,connector:'Available',native:{}}
+  for (const connectorAt of [undefined,null,now+1,now-15001]) {
+    const sample={...live,connectorAt}
+    assert.equal(ready({...state,live:sample}),false)
+    assert.match(problem({...state,live:sample}),/new .*report/i)
+  }
+  assert.match(connectorLabel({...live,connectorAt:null}),/unknown/i)
+  assert.match(connectorLabel({...live,connectorAt:now-31000}),/31 s ago/)
+  assert.equal(ready({...state,live:{...live,connectorAt:now-15000}}),true)
+})
+
+test('The editor renders only reported booleans and keeps offline behavior unknown',()=>{
+  const unknown=offlineDiagnostics()
+  assert.equal(unknown.match(/>Unknown</g)?.length,5)
+  const report=offlineDiagnostics({LocalAuthorizeOffline:false,AllowOfflineTxForUnknownId:true,
+    AuthorizationCacheEnabled:'<invalid>',LocalAuthListEnabled:null,LocalPreAuthorize:'false'})
+  assert.match(report,/Read only/)
+  assert.match(report,/Local checks while offline<code>LocalAuthorizeOffline<\/code><\/div><strong>Disabled/)
+  assert.match(report,/Unknown IDs allowed offline<code>AllowOfflineTxForUnknownId<\/code><\/div><strong>Enabled/)
+  assert.equal(report.match(/>Unknown</g)?.length,3)
+  assert.doesNotMatch(report,/invalid/)
 })
 
 test('Real UI child handshake and private routes use disposable Homebridge storage',async t=>{

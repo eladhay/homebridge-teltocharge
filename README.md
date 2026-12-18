@@ -4,7 +4,9 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.10** · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.10** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+
+**Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
 <img src="docs/images/setup-welcome.png" width="660" alt="TeltoCharge Plugin Config with separate choices to set up a charger or try a virtual car">
 
@@ -14,7 +16,7 @@ These are screenshots of the plugin editor rendered with Homebridge UI 5.30.2 an
 
 Open **Plugins → TeltoCharge → Plugin Config → Start → Try the demo**. Choose Ready, Waiting, Charging or Offline. You can also stage a separate demo outlet on a new installation. It has its own identity and opens no network listener.
 
-Without Homebridge, download the private repository ZIP, unpack it and open [demo/TeltoCharge.html](demo/TeltoCharge.html) locally. Move the simulated clock from 12:59 AM to 1:00 AM and try Stop and Start. No software installation or login is required for this offline example.
+Without Homebridge, download the repository ZIP, unpack it and open [demo/TeltoCharge.html](demo/TeltoCharge.html) locally. Move the simulated clock from 12:59 AM to 1:00 AM and try Stop and Start. No software installation or login is required for this offline example.
 
 <details>
 <summary>See the interactive simulator</summary>
@@ -29,6 +31,8 @@ Without Homebridge, download the private repository ZIP, unpack it and open [dem
 **Unplug the vehicle first.** OCPP hands session management to the bridge. Even inspection denies charging authorization. Choose a time when you can interrupt charging, keep access to the original app and save a restorable backup. Record the original OCPP, authorization, current and load management settings. Leave your car schedule and electrical limits alone.
 
 ### 1 · Install on the bridge
+
+Use **one backend** for the wallbox. An existing Homebridge server on the same local network can handle this directly. For a separate HOOBS experiment, start with the [terminal guide and HOOBS client steps](docs/HOOBS.md). The HOOBS path still needs a host test.
 
 The first target is a Mac running Homebridge 2.5.1, Homebridge UI 5.30.2, Node 22.12 or later on the 22, 24 or 26 lines and a local OpenSSL or LibreSSL executable. The UI and bridge must share the same service account and storage. Use the private package on an isolated test host first. [Installation instructions](docs/INSTALL.md#install-the-private-preview) cover packaging, the Homebridge plugin directory, permissions and rollback.
 
@@ -69,7 +73,7 @@ Tap **Save & Connect** once and allow the status to refresh. If the app briefly 
 
 ### 5 · Verify the wallbox
 
-**Checks** distinguishes a running listener, authenticated OCPP, a matching model and serial, and fresh connector status. With the vehicle unplugged, look for **Available**. A green Connected label in the app alone cannot establish that Home can operate a session.
+**Checks** distinguishes a running listener, authenticated OCPP, a matching model and serial, and fresh connector status. With the vehicle unplugged, look for **Available** and a charger report no more than 15 seconds old. The separate bridge update time shows when the plugin last checked in. A green Connected label in the app alone cannot establish that Home can operate a session.
 
 | Phone guide | Connection checks |
 | --- | --- |
@@ -110,13 +114,24 @@ When immediate charging is acceptable, plug the vehicle in and watch the car app
 
 **On** indicates an open session or a fresh Charging report. **In Use** follows the charger’s status. Its visibility depends on the Home client. Neither characteristic measures kW or battery percentage. Home may briefly retain the last reading. Stop ends the identified transaction, including one waiting for a scheduled charge.
 
+## Will the car charge if Homebridge is down?
+
+**That depends on the station and how the session started.** Apple Home loses control while the bridge is unavailable. The plugin cannot guarantee that an existing charge will continue, that a new cable insertion will be accepted, or that a waiting car will start at its scheduled time.
+
+Open **Checks → Offline authorization settings** to see the wallbox’s last reported policy. These five settings are read-only. Missing or unsupported values appear as **Unknown**. A value of Enabled does not prove that this car can charge offline. Test each case separately with the car’s own controls available. [Read the outage checklist](docs/INSTALL.md#check-charging-without-the-bridge).
+
 After a reconnect or child restart, the plugin only recovers a previously issued session after a matching fresh meter sample and active connector report. Without that evidence, Home may show On while Stop is unavailable. Use the vehicle controls. No command is replayed. See [recovery and removal](docs/INSTALL.md#recover-a-session).
 
 ## What has been tested
 
-- **Hardware pilot on preview.8** — One Teltonika EVC121 on firmware 1.16.6. With the cable already connected, the vehicle timer disabled and Default ID selected, paired Home Start and Stop worked. The driver verified power in the car app. Mode 1 reported car-initiated charging but refused remote Start in Preparing and Finishing and gave no usable session ID in that trial.
-- **Preview.9 in isolation** — Real Homebridge libraries, the custom editor, local certificate generation, simulated chargers over encrypted loopback connections, reconnects, restart safeguards and offline package installation. The editor screenshots use a simulated parent window and sample connection reports.
-- **Still to verify on hardware** — A new owner’s setup, a fresh plug-in, the car’s scheduled wake-up, physical power loss, real meter evidence after reconnect and charger reboot behavior. HOOBS compatibility has not been tested. This private implementation covers a subset of OCPP and is unaffiliated with the vendors.
+| Configuration | Evidence | Limits |
+| --- | --- | --- |
+| EVC121 firmware 1.16.6 · preview.8 | The driver verified power, Stop and restart from paired Home using Default ID. | Cable already attached and car timer disabled. Mode 1 showed car-initiated charging but refused remote Start and gave no usable session ID in that trial. |
+| Homebridge 2.5.1 · preview.10 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
+| Homebridge UI 5.30.2 · preview.10 | Real page builder, browser and plugin UI server tested in isolation, including mobile widths and dark mode. | The browser test uses a simulated parent and sample reports. |
+| HOOBS 5.1.8 libraries · preview.10 | Isolated Homebridge 1.8.4 and HAP 0.11.19 startup, cached demo outlet and terminal guide tests on macOS. | No running HOOBS hub, client or native Matter module. Node 20.5.1 is outside the supported range. |
+
+A fresh plug-in, scheduled wake, actual backend outage, recovery on the wallbox and physical power loss remain unverified on this build. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
 
 [Teltonika EVC1 firmware notes](https://wiki.teltonika-energy.com/view/Firmware) · [Default ID](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7) · [OCPP security](https://openchargealliance.org/ocpp-info-whitepapers/ocpp-1-6-security-whitepaper-4th-edition/)
 

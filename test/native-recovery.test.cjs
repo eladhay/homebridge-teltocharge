@@ -283,3 +283,79 @@ test('A new unsolicited session after 30 seconds rechecks the mode without a Sta
   assert.equal(f.result('refresh')[0],4)
   assert.equal(f.station.nativePlug,false)
 })
+
+test('A stale or occupied connector cannot consume any on-disk permit',t=>{
+  for(const staged of [false,true]) {
+    let used=0
+    const f=fixture(t,{hasNativeRequest:()=>staged,nextNativeMode:()=>'2',
+      consumeNativePermit:()=>{used++;return true}})
+    f.status('Available')
+    f.tick();f.answer(read('1'))
+    f.tick(15001)
+    assert.equal(used,0)
+    f.call('StatusNotification',{status:'Available',connectorId:1,errorCode:'NoError',
+      timestamp:new Date(f.station.now()-15002).toISOString()})
+    f.tick()
+    assert.equal(used,0)
+    f.status('Preparing');f.tick()
+    assert.equal(used,0)
+    f.status('Available');f.tick()
+    assert.equal(used,1)
+    assert.deepEqual(f.actions(),['GetConfiguration','ChangeConfiguration'])
+  }
+})
+
+test('A later unsolicited request can recover from a lost mode read without granting early access',t=>{
+  const f=fixture(t)
+  f.status('Preparing');f.tick();f.tick(12000)
+  assert.equal(f.native.snapshot().verified,false)
+  f.auth('too-soon')
+  assert.equal(f.result('too-soon')[0],4)
+  f.tick(31000)
+  assert.deepEqual(f.actions(),['GetConfiguration'])
+  f.auth('again')
+  assert.equal(f.result('again'),undefined)
+  assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+  f.answer(read('2'))
+  assert.equal(f.result('again')[2].idTagInfo.status,'Accepted')
+})
+
+test('A cached authorization cannot bypass a new configuration read after expiry',t=>{
+  const f=fixture(t)
+  f.status('Preparing');f.tick();f.answer(read('2'))
+  f.auth('cached')
+  assert.equal(f.result('cached')[2].idTagInfo.status,'Accepted')
+  f.tick(31000);f.auth('cached')
+  assert.equal(f.frames.filter(row=>row[1]==='cached').length,1)
+  assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+  f.answer(read('0'))
+  assert.equal(f.frames.at(-1)[0],4)
+  assert.equal(f.station.nativePlug,false)
+})
+
+test('An insertion request arriving before Preparing waits for independent connector evidence',t=>{
+  for(const outcome of ['ready','timeout','new-idle','stop','fault']) {
+    const f=fixture(t)
+    const report=status=>f.call('StatusNotification',{status,connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
+    report('Available');f.tick();f.answer(read('2'))
+    f.auth();f.start()
+    assert.equal(f.result('auth'),undefined)
+    assert.equal(f.result('tx'),undefined)
+    assert.equal(f.native.waitingForCable,true)
+    if(outcome==='timeout') f.tick(12001)
+    if(outcome==='new-idle') f.status('Available')
+    if(outcome==='stop') f.call('StopTransaction',{transactionId:1,meterStop:0,timestamp:f.station.iso()})
+    if(outcome==='fault') f.status('Faulted')
+    f.tick(200);report('Preparing')
+    assert.equal(f.native.waitingForCable,false)
+    if (outcome==='ready') {
+      assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+      assert.equal(f.result('tx')[2].idTagInfo.status,'Accepted')
+    } else {
+      assert.equal(f.result('auth')[0],4)
+      assert.equal(f.result('tx')[0],4)
+      assert.equal(f.station.transaction,null)
+    }
+    assert.deepEqual(f.actions(),['GetConfiguration'])
+  }
+})

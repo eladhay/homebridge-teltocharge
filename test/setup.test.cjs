@@ -32,6 +32,35 @@ function fixture(t) {
   return {storage,api,dir,file,read,binding,start}
 }
 
+test('Signing is confined to private host storage and cleans up even if OpenSSL fails',t=>{
+  const f=fixture(t)
+  const mkdtemp=fs.mkdtempSync,write=fs.writeFileSync
+  const dirs=[],issuer=[]
+  t.mock.method(fs,'mkdtempSync',(prefix,...args)=>{
+    const dir=mkdtemp(prefix,...args)
+    dirs.push(dir)
+    return dir
+  })
+  t.mock.method(fs,'writeFileSync',(file,body,...args)=>{
+    if(typeof file==='string' && file.endsWith('/issuer.key'))
+      issuer.push(String(body).startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----'))
+    return write(file,body,...args)
+  })
+  const original=process.env.PATH
+  try {
+    process.env.PATH=f.storage
+    denied('CERTIFICATE',f.start)
+  } finally { process.env.PATH=original }
+  assert.deepEqual(fs.readdirSync(f.storage),[])
+  f.start()
+  assert.equal(dirs.length,2)
+  for(const dir of dirs) {
+    assert.ok(dir.startsWith(join(f.storage,'.telto-issuer-')))
+    assert.equal(fs.existsSync(dir),false)
+  }
+  assert.deepEqual(issuer,[true,true])
+})
+
 function checkResult(f,result) {
   const {state,identity,url,passwordHex}=result
   assert.equal(identity,inputs.identity)

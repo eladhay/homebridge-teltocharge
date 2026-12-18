@@ -27,7 +27,15 @@ If a local copy of Homebridge is already available, set `HOMEBRIDGE_ROOT` to the
 | `npm run demo` | Regenerates the standalone demo from the project sources. |
 | `npm run check` | Checks syntax, schema defaults, lockfile and generated demo, runs source tests, packs and installs offline, then runs Homebridge integration tests against the installed copy. |
 
-The release check uses an empty npm cache for packing and installation. It verifies the packaged file list, compares installed bytes to the source and checks that both WebSocket and [Homebridge Plugin UI](https://github.com/homebridge/plugin-ui-utils) code resolve from the bundled dependencies. Homebridge plugin discovery is limited to the temporary installation. The verifier removes only its own temporary directory. The manifest and verifier deliberately block public distribution.
+The release check uses an empty npm cache for packing and installation. It verifies the packaged file list, compares installed bytes to the source and checks that both WebSocket and [Homebridge Plugin UI](https://github.com/homebridge/plugin-ui-utils) code resolve from the bundled dependencies. Homebridge plugin discovery is limited to the temporary installation. The verifier removes only its own temporary directory.
+
+The host lifecycle test starts the Homebridge Server with a disposable configuration and an isolated plugin directory. It intercepts HAP publication, pairing URI and port checking. It verifies an inert configuration, one simulated outlet and a restored accessory cache. Physical pairing, a managed child upgrade and the HOOBS client require separate tests. [HOOBS instructions](docs/HOOBS.md) describe the optional terminal path.
+
+## Distribution checks
+
+Previews require `private: true` and no publish configuration. The allowlist in `tools/distribution.cjs` also recognizes a reviewed first release at exactly `0.1.0` after a deliberate manifest and lockfile change. That path requires the public npm registry, public access, removal of the private flag, MIT, the intended repository and the two Homebridge discovery keywords. All builds reject unexpected scripts. No check or workflow publishes anything.
+
+Review all tracked files and history, private data risks, supported host evidence and rollback before changing the manifest. Run the complete verification suite on the final clean revision. Check the exact packed archive in an isolated installation and dry run. Compare the resulting SHA-512 integrity against the registry after publication. Keep public source, release tag and archive on the same version. A new version requires another explicit review.
 
 ## Editor and screenshots
 

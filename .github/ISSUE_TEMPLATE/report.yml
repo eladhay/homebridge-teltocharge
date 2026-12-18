@@ -1,0 +1,62 @@
+name: Report a problem
+description: Report a setup, connection, session or recovery problem with a safe reproduction.
+title: "[Problem] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If charging status is uncertain, check the car directly and use its controls if needed. Avoid repeating commands.
+        Use [private reporting](https://github.com/eladhay/homebridge-teltocharge/blob/main/SECURITY.md) for security issues.
+        Never attach a backup, live log, screenshot, configuration, certificate, password, pairing code, tag, serial, address or vehicle identifier.
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where did you see the problem?
+      options:
+        - Homebridge
+        - HOOBS
+        - Offline simulator
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Which versions did you use?
+      description: Include plugin, host, UI or client, Node, operating system, charger model and firmware if known.
+    validations:
+      required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Which step was affected?
+      options:
+        - Installation or upgrade
+        - Setup and credentials
+        - Charger connection
+        - Permission or card-free charging
+        - Home readings or commands
+        - Recovery after a restart or lost connection
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: sequence
+    attributes:
+      label: What did you do and what did you expect?
+      description: Use sample values or the virtual car. Do not start a real charge to reproduce a problem.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Describe the connection and connector labels, authorization mode, On and In Use, and whether the car actually drew power. Mark any unknowns.
+    validations:
+      required: true
+  - type: checkboxes
+    id: review
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed all identifying data and secrets.
+          required: true

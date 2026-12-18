@@ -28,7 +28,7 @@ test('Synthetic WSS station requires owner consent, a confirmed reboot and a fre
       fs.rmSync(storage,{recursive:true,force:true})
     })
     const bindAddress='127.0.0.1'
-    const {key,cert,root:ca}=issueCertificate(bindAddress)
+    const {key,cert,root:ca}=issueCertificate(bindAddress,storage)
     const save=(file,bytes)=>fs.writeFileSync(join(dir,file),bytes,{mode:0o600})
     save('key.pem',key);save('cert.pem',cert);save('root.pem',ca)
     const identity='WIRE-TEST',serial='WIRE-SAMPLE'
@@ -124,8 +124,9 @@ test('Synthetic WSS station requires owner consent, a confirmed reboot and a fre
     assert.equal(live().nativeActive,false)
     assert.equal(live().native.rebootRequired,true)
     assert.equal(live().native.verified,false)
-    assert.throws(()=>stage('ack',{actual:'0',rebootConfirmed:true}))
-    stage('ack',{actual:'1',rebootConfirmed:true})
+    const attempt=snapshot().guard.attempt
+    assert.throws(()=>stage('ack',{actual:'0',rebootConfirmed:true,attempt}))
+    stage('ack',{actual:'1',rebootConfirmed:true,attempt})
     await call('Heartbeat')
     assert.equal(snapshot().guard.acknowledged,true)
     assert.equal(live().nativeActive,false)
@@ -149,6 +150,29 @@ test('Synthetic WSS station requires owner consent, a confirmed reboot and a fre
     assert.throws(()=>request('0','1'))
     assert.deepEqual(requests,['GetConfiguration','ChangeConfiguration','GetConfiguration',
       'GetConfiguration','GetConfiguration','ChangeConfiguration','GetConfiguration'])
+    const observed=live().connectorAt
+    assert.ok(Number.isSafeInteger(observed) && observed<=live().at)
+    const diagnostic=await next()
+    const keys=['LocalAuthorizeOffline','AllowOfflineTxForUnknownId','AuthorizationCacheEnabled',
+      'LocalAuthListEnabled','LocalPreAuthorize']
+    assert.deepEqual(diagnostic.slice(2),['GetConfiguration',{key:keys}])
+    const data={configurationKey:[
+      {key:keys[0],readonly:false,value:'true'},{key:keys[1],readonly:false,value:'0'},
+      {key:keys[2],readonly:false,value:'false'},{key:keys[2],readonly:true,value:'true'},
+      {key:'AuthorizationKey',readonly:false,value:'PRIVATE-SETTING'}
+    ],unknownKey:[keys[4]]}
+    send([3,'unrelated',data])
+    await call('Heartbeat')
+    assert.ok(Object.values(live().offlineSettings).every(v=>v===null))
+    send([3,diagnostic[1],data])
+    await call('Heartbeat')
+    assert.deepEqual(Object.values(live().offlineSettings),[true,false,null,null,null])
+    assert.equal(live().connectorAt,observed)
+    assert.equal(live().nativeActive,false)
+    assert.doesNotMatch(JSON.stringify([messages,snapshot()]),/PRIVATE-SETTING|AuthorizationKey/)
+    await boot()
+    assert.equal(live().connectorAt,null)
+    assert.ok(Object.values(live().offlineSettings).every(v=>v===null))
     const exposed=JSON.stringify([messages,snapshot()])
     for(const secret of [identity,serial,password,passwordHash,'TEST-TAG'])
       assert.equal(exposed.includes(secret),false)

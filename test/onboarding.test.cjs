@@ -7,7 +7,7 @@ const {join}=require('node:path')
 const {X509Certificate}=require('node:crypto')
 const root=process.env.TELTO_PACKAGE || join(__dirname,'..')
 const {createOnboarding}=require(join(root,'lib/onboarding'))
-const {createSetup}=require(join(root,'lib/setup'))
+const {createSetup,withSetupLock}=require(join(root,'lib/setup'))
 const {bridgeFiles,digest}=require(join(root,'lib/commission'))
 const {readBinding}=require(join(root,'lib/server'))
 
@@ -43,9 +43,9 @@ function fixture(t) {
   const file=name=>join(dir,name)
   const read=name=>fs.readFileSync(file(name))
   const binding=()=>JSON.parse(read('connection.json'))
-  const publish=changes=>bridgeFiles(dir,state().revision).publishStatus({...ready,...changes})
+  const publish=changes=>bridgeFiles(dir,state().revision).publishStatus({...ready,connectorAt:Date.now(),...changes})
   const writeLive=changes=>fs.writeFileSync(file('live.json'),JSON.stringify({
-    ...ready,revision:state().revision,at:Date.now(),...changes
+    ...ready,revision:state().revision,at:Date.now(),connectorAt:Date.now(),...changes
   }),{mode:0o600})
   return {api,call,state,start,file,binding,publish,writeLive,writeHost,storage,host}
 }
@@ -146,6 +146,11 @@ test('Manual control needs an aligned child, fresh authenticated identity and a 
     publish(changes)
     denied('VERIFY',()=>call('/configure',grant))
   }
+  for (const connectorAt of [undefined,null,Date.now()-16000,Date.now()+60000,'invalid']) {
+    writeLive({connectorAt})
+    assert.equal(state().live.connector,'Available')
+    denied('FRESH_STATUS',()=>call('/configure',{...grant,connectorAt:Date.now()}))
+  }
   for (const changes of [{connector:'Preparing'},{connector:'Charging'},{connector:'Faulted'},
     {session:true},{pending:true},{uncertain:true}]) {
     publish(changes)
@@ -176,6 +181,10 @@ test('Manual control needs an aligned child, fresh authenticated identity and a 
   assert.equal(next.nativeNoAuth,true)
   assert.equal(next.queued,null)
   assert.equal(next.live,null)
+  publish({connectorAt:Date.now()-16000})
+  denied('FRESH_STATUS',()=>call('/configure',{...grant,...native,allowWaitingStart:true,allowWaiting:true}))
+  const revoked=call('/configure',{mode:'inspect',nativeNoAuth:false,allowDefaultId:false,restoreReviewed:true})
+  assert.equal(revoked.mode,'inspect')
 })
 
 test('Native permissions never issue a charger change without a separate, verified request',t=>{
@@ -200,16 +209,130 @@ test('Native permissions never issue a charger change without a separate, verifi
   denied('CHECK_MODE',()=>call('/request',{...request,allowCableAccess:false}))
   denied('CHECK_MODE',()=>call('/request',{...request,from:'0'}))
   const saved=call('/request',request)
-  assert.deepEqual(saved.queued,{to:'2',expired:false})
+  assert.match(saved.queued.attempt,/^[a-f0-9]{64}$/)
+  assert.deepEqual(saved.queued,{to:'2',expired:false,attempt:saved.queued.attempt})
   assert.equal(saved.blocked,true)
   checkPrivate(saved)
   assert.equal(readBinding(storage,manual).nextNativeMode('1'),'2')
   denied('PENDING',()=>call('/rotate',{backedUp:true}))
   denied('CHECK_MODE',()=>call('/request',request))
-  const after=call('/cancel')
+  denied('STALE',()=>call('/cancel'))
+  const after=call('/cancel',{attempt:saved.queued.attempt})
   assert.equal(after.queued,null)
   assert.equal(state().blocked,false)
   assert.equal(readBinding(storage,manual).nextNativeMode('1'),null)
+})
+
+test('A stale cancellation cannot remove a replacement, even for the same change in the same millisecond',t=>{
+  const {start,call,publish,state,writeHost,file}=fixture(t)
+  start()
+  publish({})
+  call('/configure',{...grant,...native})
+  writeHost(ui,{...plugin,mode:'manual'})
+  const now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  publish({native:{value:'1',verified:true,readOnly:false,state:'verified'}})
+  const request=()=>call('/request',{from:'1',to:'2',allowCableAccess:true})
+  const a=request().queued
+  assert.equal(call('/cancel',{attempt:a.attempt}).queued,null)
+  const b=request().queued
+  assert.notEqual(a.attempt,b.attempt)
+  const raw=JSON.parse(fs.readFileSync(file('native-request.json')))
+  checkPrivate(state(),raw.token)
+  denied('STALE',()=>call('/cancel',{attempt:a.attempt}))
+  assert.deepEqual(state().queued,b)
+  publish({connectorAt:null})
+  assert.equal(call('/cancel',{attempt:b.attempt}).queued,null)
+})
+
+test('Reboot confirmation binds the displayed attempt and value, even across repeated transitions',t=>{
+  const {start,call,state,publish,writeHost,storage}=fixture(t)
+  start()
+  publish({})
+  call('/configure',{...grant,...native})
+  writeHost(ui,{...plugin,mode:'manual'})
+  const io=bridgeFiles(join(storage,'teltocharge'),state().revision)
+  const report=connectorAt=>publish({connectorAt,native:{state:'rebootRequired',value:'1',rebootRequired:true}})
+  const guard={from:'1',to:'2',token:'b'.repeat(32)}
+  io.writeNativeGuard({from:'0',to:'1',token:'a'.repeat(32)})
+  report(Date.now())
+  const old=state().guard
+  io.writeNativeGuard(null)
+  io.writeNativeGuard(guard)
+  const next=state().guard
+  assert.match(next.attempt,/^[a-f0-9]{64}$/)
+  assert.notEqual(next.attempt,old.attempt)
+  const ack=(attempt,actual='1')=>call('/ack',{attempt,actual,rebootConfirmed:true})
+  for (const attempt of [undefined,old.attempt,guard.token]) denied('STALE',()=>ack(attempt))
+  io.writeNativeGuard(null)
+  const replacement={...guard,token:'c'.repeat(32)}
+  io.writeNativeGuard(replacement)
+  const current=state().guard
+  denied('STALE',()=>ack(next.attempt))
+  denied('REBOOT',()=>ack(current.attempt,'2'))
+  report(Date.now()-16000)
+  denied('FRESH_STATUS',()=>ack(current.attempt))
+  assert.equal(state().guard.acknowledged,false)
+  assert.equal(io.ackNativeReboot(replacement,'1'),false)
+  report(Date.now())
+  const saved=ack(current.attempt)
+  checkPrivate(saved,replacement.token)
+  assert.equal(saved.guard.acknowledged,true)
+  assert.equal(io.ackNativeReboot(guard,'1'),false)
+  assert.equal(io.ackNativeReboot(replacement,'2'),false)
+  assert.equal(io.ackNativeReboot(replacement,'1'),true)
+  assert.equal(io.ackNativeReboot(replacement,'1'),false)
+})
+
+test('Both queuing and consuming a wallbox change require recent connector evidence',t=>{
+  const {start,call,publish,state,writeHost,storage}=fixture(t)
+  start()
+  publish({})
+  call('/configure',{...grant,...native})
+  writeHost(ui,{...plugin,mode:'manual'})
+  const io=bridgeFiles(join(storage,'teltocharge'),state().revision)
+  const report=connectorAt=>publish({connectorAt,native:{value:'1',verified:true,readOnly:false,state:'verified'}})
+  const request=()=>call('/request',{from:'1',to:'2',allowCableAccess:true,connectorAt:Date.now()})
+  for(const at of [undefined,Date.now()-16000,Date.now()+60000]){
+    report(at)
+    denied('FRESH_STATUS',request)
+  }
+  report(Date.now())
+  const queued=request().queued
+  for(const at of [undefined,Date.now()-16000,Date.now()+60000]){
+    report(at)
+    assert.equal(io.claim('1','2'),false)
+    assert.deepEqual(state().queued,queued)
+    assert.equal(state().original,null)
+  }
+  report(Date.now())
+  assert.equal(withSetupLock(storage,()=>io.claim('1','2')),false)
+  assert.deepEqual(state().queued,queued)
+  assert.equal(io.claim('1','2'),true)
+  assert.equal(state().original,'1')
+  assert.equal(state().queued,null)
+})
+
+test('Live checks retain only typed offline flags and the actual connector time',t=>{
+  const {start,state,publish,writeLive,file}=fixture(t)
+  start()
+  const connectorAt=Date.now()-30000
+  const offlineSettings={LocalAuthorizeOffline:true,AllowOfflineTxForUnknownId:false,
+    AuthorizationCacheEnabled:'UNTRUSTED_TEXT',LocalAuthListEnabled:0,unexpected:'UNTRUSTED_TEXT'}
+  publish({connectorAt,offlineSettings})
+  const live=state().live
+  assert.equal(live.connectorAt,connectorAt)
+  assert.ok(live.at>connectorAt)
+  assert.deepEqual(live.offlineSettings,{LocalAuthorizeOffline:true,AllowOfflineTxForUnknownId:false,
+    AuthorizationCacheEnabled:null,LocalAuthListEnabled:null,LocalPreAuthorize:null})
+  checkPrivate(live, 'unexpected')
+  checkPrivate(JSON.parse(fs.readFileSync(file('live.json'))),'unexpected')
+  writeLive({connectorAt:'UNTRUSTED_TEXT',offlineSettings:null})
+  assert.equal(state().live.connectorAt,null)
+  assert.deepEqual(Object.values(state().live.offlineSettings),[null,null,null,null,null])
+  writeLive({connectorAt:undefined,offlineSettings})
+  assert.equal(state().live.connectorAt,null)
+  assert.deepEqual(state().live.offlineSettings,live.offlineSettings)
 })
 
 test('Credential rollback requires current revisions and restores the original private connection',t=>{

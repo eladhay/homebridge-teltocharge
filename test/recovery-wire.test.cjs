@@ -29,7 +29,7 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
     server?.close()
     fs.rmSync(storage,{recursive:true,force:true})
   })
-  const {cert,key,root}=issueCertificate(host)
+  const {cert,key,root}=issueCertificate(host,storage)
   save('cert.pem',cert)
   save('key.pem',key)
   save('connection.json',JSON.stringify({...config,identity,serial,passwordHash,allowedTags:[idTag]}))

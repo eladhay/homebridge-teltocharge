@@ -281,3 +281,140 @@ test('A revoked binding denies new starts immediately while retaining Stop for a
   await assert.rejects(f.station.write(true))
   assert.equal(f.sent.length,0)
 })
+
+for (const connection of ['reconnect','process restart']) {
+  test('A lost StartTransaction reply on '+connection+' returns the same ID without granting Stop',async t=>{
+    const f=fixture(t)
+    const payload={connectorId:1,timestamp:f.stamp(),meterStart:12,idTag:'SAMPLE-TAG'}
+    const retry=id=>f.station.receive([2,id,'StartTransaction',payload])[2]
+    f.status('Preparing')
+    const first=retry('original')
+    assert.equal(first.idTagInfo.status,'Accepted')
+    f.tick(7000)
+    if(connection==='reconnect') f.boot()
+    else f.restart()
+    const snapshot=fs.readFileSync(f.path,'utf8')
+    assert.doesNotMatch(snapshot,/SAMPLE-TAG|meterStart|idTag/)
+    assert.deepEqual(retry('original'),first)
+    assert.deepEqual(retry('original'),first)
+    assert.deepEqual(retry('different-call-id'),first)
+    assert.equal(f.station.transaction,null)
+    assert.equal(fs.readFileSync(f.path,'utf8'),snapshot)
+    f.status('Charging')
+    assert.deepEqual(retry('another'),first)
+    assert.equal(f.station.read().canStop,false)
+    await assert.rejects(f.station.write(false))
+    f.meter(first.transactionId)
+    assert.equal(f.station.read().canStop,true)
+    assert.deepEqual(f.sent,[])
+    f.stop(first.transactionId)
+    assert.equal(retry('original').idTagInfo.status,'Invalid')
+  })
+}
+
+test('A stored receipt cannot authorize a different event, even with matching timestamps',t=>{
+  const f=fixture(t)
+  const payload={connectorId:1,timestamp:f.stamp(),meterStart:12,idTag:'SAMPLE-TAG',reservationId:23}
+  const retry=(id,extra={})=>f.station.receive([2,id,'StartTransaction',{...payload,...extra}])[2]
+  f.status('Preparing')
+  const original=retry('initial')
+  f.tick();f.restart()
+  for(const [n,edit] of [{idTag:'OTHER'},{timestamp:f.stamp()},{meterStart:99},
+    {reservationId:42},{reservationId:undefined}].entries()){
+    assert.equal(retry('edit-'+n,edit).idTagInfo.status,'Invalid')
+    assert.equal(f.station.transaction,null)
+  }
+  assert.deepEqual(retry('genuine'),original)
+  assert.equal(f.station.transaction,null)
+  f.tick(29000)
+  assert.equal(retry('genuine').idTagInfo.status,'Invalid')
+  assert.equal(retry('expired').idTagInfo.status,'Invalid')
+  assert.equal(f.station.read().canStop,false)
+})
+
+for(const cause of ['fault','revocation','mode change','contradictory meter','Stop intent','offline start']){
+  test('A StartTransaction received after '+cause+' fails closed',async t=>{
+    const f=fixture(t)
+    const data={connectorId:1,timestamp:f.stamp(),meterStart:12,idTag:'SAMPLE-TAG'}
+    if (cause!=='offline start') f.open()
+    let outcome
+    if(cause==='Stop intent') outcome=assert.rejects(f.station.write(false))
+    f.tick(cause==='offline start'?90000:5000)
+    f.restart(cause==='revocation'?{bindingCurrent:()=>false}:cause==='mode change'?{plugAndCharge:false}:{})
+    if(outcome)await outcome
+    if(cause==='fault')f.status('Faulted')
+    else f.status('Charging')
+    if(cause==='contradictory meter')f.meter(999)
+    assert.equal(f.station.receive([2,'retry','StartTransaction',data])[2].idTagInfo.status,'Invalid')
+    assert.equal(f.station.read().canStop,false)
+    assert.equal(f.sent.length,cause==='Stop intent'?1:0)
+  })
+}
+
+test('A dispute survives a restart until both measurements strictly postdate it',t=>{
+  const f=fixture(t)
+  f.open()
+  f.status('Charging')
+  f.status('Available')
+  const candidate=f.store().load().issued
+  assert.equal(candidate.verifyAfter,Date.parse(f.stamp()))
+  assert.equal(candidate.receipt,undefined)
+  f.restart()
+  f.status('Charging');f.meter()
+  assert.equal(f.station.read().canStop,false)
+  f.tick();f.status('SuspendedEV')
+  assert.equal(f.station.read().canStop,false)
+  f.meter()
+  assert.equal(f.station.read().canStop,true)
+  assert.deepEqual(f.sent,[])
+})
+
+test('An older record without a receipt permits two-proof recovery but cannot confirm a retry',t=>{
+  const f=fixture(t)
+  const issued={id:401,t:Date.parse(f.stamp()),unsupportedStop:false}
+  f.store().save({issued,stoppedAt:null,hold:false})
+  f.restart()
+  assert.equal(f.start().idTagInfo.status,'Invalid')
+  f.status('Charging')
+  assert.equal(f.station.read().canStop,false)
+  f.meter()
+  assert.equal(f.station.read().canStop,true)
+  assert.deepEqual(f.sent,[])
+})
+
+test('An explicit cancellation before a transaction survives a process restart',async t=>{
+  const f=fixture(t)
+  f.status('Preparing')
+  const request=assert.rejects(f.station.write(true),/unknown/)
+  const tag=f.sent[0][3].idTag
+  f.station.receive([3,f.sent[0][1],{status:'Accepted'}])
+  await assert.rejects(f.station.write(false),/unconfirmed/)
+  await request
+  f.tick();f.restart();f.status('Preparing')
+  assert.equal(f.station.receive([2,'cancelled','Authorize',{idTag:tag}])[2].idTagInfo.status,'Invalid')
+  assert.equal(f.auth(),'Invalid')
+  assert.equal(f.start().idTagInfo.status,'Invalid')
+  assert.equal(f.station.read().canStart,false)
+  f.tick();f.status('Available')
+  f.tick();f.status('Preparing')
+  assert.equal(f.auth(),'Accepted')
+  assert.equal(f.start().idTagInfo.status,'Accepted')
+  assert.equal(f.sent.length,1)
+})
+
+test('Revocation also blocks cached Start confirmations while retaining Stop for the known ID',t=>{
+  const f=fixture(t)
+  let current=true
+  f.restart({bindingCurrent:()=>current})
+  f.status('Preparing')
+  const payload={connectorId:1,timestamp:f.stamp(),meterStart:12,idTag:'SAMPLE-TAG'}
+  const retry=id=>f.station.receive([2,id,'StartTransaction',payload])[2]
+  const accepted=retry('first')
+  assert.equal(accepted.idTagInfo.status,'Accepted')
+  f.status('Charging')
+  current=false
+  for (const id of ['first','different'])
+    assert.equal(retry(id).idTagInfo.status,'Invalid')
+  assert.equal(f.station.read().canStop,true)
+  assert.deepEqual(f.sent,[])
+})

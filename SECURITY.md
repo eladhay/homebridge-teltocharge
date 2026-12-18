@@ -16,7 +16,9 @@ Native plug and charge allows anyone at the cable to charge on this verified sta
 
 Use the authenticated Homebridge UI over HTTPS or locally on the server. Any administrator with access to these settings can provision the station, replace its credentials or approve card-free access. The wizard uses Homebridge UI's own child process and request channel. It exposes no additional HTTP service or Start and Stop buttons for real hardware.
 
-Treat the entire private directory and its backups as sensitive. It may contain numbered certificate sets, one previous credential set, a station-bound session record, live status, a mode rollback reference and one-use requests. Keep them together. The issuer key exists only during certificate creation. The wizard returns the generated password once and clears its view after five minutes. A password manager, download folder or clipboard is outside that control.
+Treat the entire private directory and its backups as sensitive. It may contain numbered certificate sets, one previous credential set, a station-bound session record, live status, a mode rollback reference and one-use requests. Keep them together. The wizard returns the generated password once and clears its view after five minutes. A password manager, download folder or clipboard is outside that control.
+
+Certificate creation uses a temporary owner-only directory inside bridge storage. The one-use issuer key is encrypted with a random passphrase delivered to OpenSSL through a pipe. The wizard removes the workspace on success or error. After an abrupt process termination a private signing directory may remain. Treat it as sensitive because it can contain the server key. Keep it out of support requests.
 
 Profile writes and device requests take effect independently of the Homebridge Save button. The bridge rechecks its profile before accepting new sessions. A mismatch disables new starts and authorizations. Restart the child to load new settings. State recovery never restores a pending command. A Stop still needs a known session and an authenticated Home request. See [recovery procedures](docs/INSTALL.md#recover-a-session).
 
@@ -26,4 +28,4 @@ If a command times out or Home loses contact, check the car and charger directly
 
 ## Reporting an issue
 
-Contact the repository owner privately. Include the affected revision, Node and Homebridge versions, relevant mode, expected behavior and a sanitized reproduction. Use synthetic event data when possible. Omit credentials, keys, real serials, station URLs, household settings, access tags, unredacted logs and identifying screenshots.
+For a suspected vulnerability, use [GitHub private vulnerability reporting](https://github.com/eladhay/homebridge-teltocharge/security/advisories/new) when available. If the form is unavailable, request a private contact from the maintainer without disclosing technical details publicly. Include the affected revision, Node and Homebridge versions, relevant mode, expected behavior and a sanitized reproduction. Use synthetic event data when possible. Omit credentials, keys, real serials, station URLs, household settings, access tags, unredacted logs and identifying screenshots.

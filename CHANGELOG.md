@@ -2,6 +2,11 @@
 
 ## 0.1.0-preview.10 · In development
 
+- Shows five read-only offline authorization settings and the age of the connector report. A heartbeat cannot authorize a stale setup change.
+- Requires approval and cancellation to match the exact request. Restricts on-disk mode changes to a fresh, idle, unplugged connector.
+- Rechecks contradictory meter and connector evidence, handles tied timestamps and guards against reusing a completed authorization or a previous command.
+- Adds an isolated host startup and cache test and a separate HOOBS terminal guide. A real HOOBS installation remains unverified.
+- Keeps signing work inside bridge storage and encrypts the one-use issuer key.
 - Credits Elad Hayun (eladhay) and includes the MIT License in the package with the original dependency notices. Publication remains disabled for this private preview.
 
 ## 0.1.0-preview.9

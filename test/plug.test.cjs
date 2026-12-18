@@ -288,3 +288,51 @@ test('A fresh native Finishing report cannot override an open session, aging, fa
   await assert.rejects(s.write(false))
   assert.equal(sent.length,0)
 })
+
+for (const boundary of ['unplug','connector fault','station fault','ended session']) {
+  test('An old accepted Authorize reply cannot grant a new session after '+boundary,t=>{
+    const {boot,at,status,auth,start,stop,sent}=wallbox(t)
+    boot();status('Preparing')
+    const replay=()=>auth('LOCAL','prior-grant')
+    assert.equal(replay(),'Accepted')
+    assert.equal(replay(),'Accepted')
+    at(1000)
+    if (boundary==='station fault') { status('Faulted',1000,0);status('Available',1000,0) }
+    else if (boundary==='connector fault') status('Faulted')
+    else {
+      if (boundary==='ended session') stop(start('LOCAL').transactionId)
+      status('Available')
+    }
+    at(2000);status('Preparing')
+    assert.equal(replay(),'Invalid')
+    assert.equal(auth('LOCAL','fresh-grant'),'Accepted')
+    assert.deepEqual(sent,[])
+  })
+}
+
+for (const cause of ['unplug','declined','disconnected','fault','cancelled','expired']) {
+  test('A Home tag cannot become a native grant after '+cause,async t=>{
+    const {s,at,auth,boot,attach,status,sent,ack,start}=wallbox(t)
+    boot();status('Preparing')
+    const result=assert.rejects(s.write(true))
+    const idTag=sent[0][3].idTag
+    assert.equal(auth(idTag),'Accepted')
+    if (cause==='declined') s.receive([3,sent[0][1],{status:'Rejected'}])
+    else {
+      ack()
+      if(cause==='cancelled') await assert.rejects(s.write(false))
+      if(cause==='disconnected') {attach();boot()}
+      if(cause==='fault') status('Faulted')
+      if(cause==='expired') at(30001)
+      if(cause==='unplug') status('Available')
+    }
+    at(31000);status('Available')
+    await result
+    at(32000);status('Preparing')
+    assert.equal(auth(idTag),'Invalid')
+    assert.equal(start(idTag).idTagInfo.status,'Invalid')
+    assert.equal(auth('LOCAL'),'Accepted')
+    assert.equal(start('LOCAL').idTagInfo.status,'Accepted')
+    assert.equal(sent.length,1)
+  })
+}

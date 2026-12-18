@@ -15,13 +15,18 @@
     "url": "https://github.com/eladhay"
   },
   "license": "MIT",
-  "description": "One local TeltoCharge wallbox in Apple Home. Private OCPP 1.6J preview.",
+  "description": "See charging status and start or stop a Teltonika TeltoCharge EVC121 in Apple Home over local OCPP 1.6J.",
   "main": "index.js",
   "type": "commonjs",
   "keywords": [
     "homebridge-plugin",
     "supports-hap",
-    "ocpp"
+    "ocpp",
+    "teltonika",
+    "teltocharge",
+    "ev-charger",
+    "evse",
+    "homekit"
   ],
   "engines": {
     "node": "^22.12.0 || ^24 || ^26",
@@ -50,6 +55,8 @@
     "DEVELOPMENT.md",
     "CHANGELOG.md",
     "docs/INSTALL.md",
+    "docs/HOOBS.md",
+    "tools/hoobs-setup.cjs",
     "docs/images/preview.png",
     "docs/images/charging.png",
     "demo/TeltoCharge.html",

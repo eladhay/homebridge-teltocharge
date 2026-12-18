@@ -12,10 +12,12 @@ const root = join(__dirname, '..')
 const manifest = require('../package.json')
 const lock = require('../package-lock.json')
 const schema = require('../config.schema.json')
+const {distribution}=require('./distribution.cjs')
 const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge')
 const allow = [
   'package.json', 'config.schema.json', 'index.js', 'README.md', 'LICENSE', 'demo/TeltoCharge.html',
   'lib/server.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
+  'lib/diagnostics.js','lib/hoobs.js','tools/hoobs-setup.cjs','docs/HOOBS.md',
   'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js',
   'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
   'homebridge-ui/public/editor.js',
@@ -44,8 +46,10 @@ function verify(tmp) {
   const npm = (...args)=>execFileSync('npm',[...args,'--offline','--no-audit','--no-fund',
     '--ignore-scripts','--no-update-notifier'],{cwd:tmp,env,encoding:'utf8',timeout:45000})
   const locked = lock.packages['node_modules/ws']
-  assert.equal(manifest.name,'homebridge-teltocharge')
-  assert.equal(manifest.private,true)
+  const kind=distribution(manifest)
+  assert.equal(lock.name,manifest.name)
+  assert.equal(lock.packages[''].name,manifest.name)
+  assert.deepEqual(lock.packages[''].engines,manifest.engines)
   assert.equal(manifest.version,lock.version)
   assert.equal(manifest.version,lock.packages[''].version)
   assert.equal(manifest.license,'MIT')
@@ -75,7 +79,8 @@ function verify(tmp) {
   const tests = scripts('test').filter(name=>name.endsWith('.test.cjs')).sort()
   const packedTests = tests.filter(name=>/TELTO_PACKAGE|require\(['"]\.\/host\.cjs['"]\)/
     .test(readFileSync(join(root,name),'utf8')))
-  for (const name of ['test/platform.test.cjs','test/loopback.test.cjs']) {
+  for (const name of ['test/platform.test.cjs','test/loopback.test.cjs','test/host-lifecycle.test.cjs',
+    'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/recovery-wire.test.cjs','test/native-wire.test.cjs']) {
     assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
   }
   for (const file of ['index.js',...scripts('lib'),...scripts('test'),...scripts('tools'),
@@ -97,6 +102,7 @@ function verify(tmp) {
   npm('install','--no-save','--engine-strict','--prefix',tmp,tarball)
   const installed = join(tmp,'node_modules',manifest.name)
   assert.equal(realpathSync(installed),installed)
+  assert.equal(distribution(require(join(installed,'package.json'))),kind)
   for (const {path} of pack.files) {
     const file = join(installed,path)
     assert.equal(realpathSync(file),file)
@@ -107,7 +113,7 @@ function verify(tmp) {
     join(installed,'node_modules/@homebridge/plugin-ui-utils/dist/index.js'))
   console.log('Installed plugin tests via Homebridge PluginManager')
   node(['--test',...packedTests],{TELTO_PACKAGE:installed})
-  console.log(JSON.stringify({verified:pack.id,files:pack.files.length,integrity,
+  console.log(JSON.stringify({verified:pack.id,kind,files:pack.files.length,integrity,
     offlineInstall:true,homebridge:require(join(host,'package.json')).version}))
 }
 

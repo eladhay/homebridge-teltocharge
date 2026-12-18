@@ -2,6 +2,8 @@
 
 Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the normal setup. This guide covers host preparation, existing installations, connection problems and recovery. The current target is one Teltonika EVC121 on Homebridge. Keep the vehicle unplugged until inspection is complete.
 
+For a HOOBS lab, follow the [separate HOOBS steps](HOOBS.md) for the terminal setup tool and client. Do not point a second backend at an installed station.
+
 ## Install the private preview
 
 ### Prepare a backup
@@ -88,20 +90,45 @@ If a tab goes stale, close it and reopen Plugin Config. When a private change su
 | On but no power | Check the car's timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
 | Setup is busy | Close other editors and wait. If interrupted mid-operation, preserve the existing files and have the host administrator inspect the setup lock and backup before continuing. |
 
+## Check charging without the bridge
+
+While the bridge is online, open **Checks → Offline authorization settings**. The plugin asks for the five keys below once per identified OCPP boot. This read is separate from the check for `PlugAndChargeNoAuth`. The [Teltonika OCPP guide](https://wiki.teltonika-energy.com/view/OCPP_1.6_JSON_guide) lists the keys. Factory defaults may differ from your station.
+
+| Setting | Question it helps answer |
+| --- | --- |
+| `LocalAuthorizeOffline` | Can the station use local authorization while offline? |
+| `AllowOfflineTxForUnknownId` | Can an unrecognized identifier be accepted offline? |
+| `AuthorizationCacheEnabled` | Can the station cache authorization results? |
+| `LocalAuthListEnabled` | Is the station’s local authorization list enabled? |
+| `LocalPreAuthorize` | Can local authorization precede an online response? |
+
+Missing, duplicate, timed-out or unsupported results are **Unknown**. The plugin leaves these options unchanged. Enabling access for unknown IDs can let anyone at the cable charge. No single value guarantees a successful connection or an offline start.
+
+Plan an attended test with enough battery headroom, a verified backup, normal electrical limits and vehicle controls available. Use the dedicated child bridge. Do not remove wallbox power or the Home pairing for this test.
+
+1. With the backend online, plug in without tapping Home or using a card. Check actual charging power in the car. Record whether it starts, waits or asks for authorization.
+2. During a confirmed session, take only the child offline briefly. Observe power in the car. Restore the child and check **Checks**. Verify that Stop is available for the same session before trying it once. Use the vehicle to stop if necessary.
+3. From idle with the car unplugged, take the child offline again. Plug in and record any authorization prompt, delay and power. Restore the child and note whether charging began only after reconnection.
+4. Test a scheduled wake separately. A waiting session with no power cannot prove that the car will start later. Verify the intended schedule and normal availability after testing.
+
+If a test fails, return to the previously working setup before depending on overnight charging. Restore the original authorization method and OCPP settings using [the rollback steps](#roll-back-or-remove).
+
 ## Recover a session
 
 After a disconnect the plugin discards live authority. The local recovery record is only a candidate. It must contain a transaction issued by this plugin for this station less than 48 hours ago. After authenticated identification, the plugin requires a timestamped active connector status and a current matching meter sample, both from the new connection and less than 30 seconds old. An old meter reading, unknown identifier or fresh charging status alone cannot grant Stop. Conflicts block further starts until an unambiguous cable boundary.
 
 If recovery succeeds, **Checks** reports Stop available. Only a new authenticated Home action can send it. If evidence is missing, use the car's own controls and verify the result independently. Home may retain a stale tile. A Home write waits up to 6.5 seconds. An accepted Start may still produce a matching transaction within 30 seconds on that connection. No automatic command retry is issued.
 
-A confirmed Stop suppresses a new unsolicited session on the same cable. The guard survives a bridge restart. A fresh Available followed by a later Preparing can establish a new plug-in, including when Stop and Available share a timestamp. Verify physical plug-in behavior and the car’s timer before relying on overnight charging.
+The bridge may repeat its read-only status and meter queries twice within the recovery window. A matching transaction retry can receive the original reply after a lost response. Repeating a reply cannot establish authority to stop the session. Conflicting status, including a late Finishing report, requires new evidence.
+
+A confirmed Stop suppresses a new unsolicited session on the same cable. The guard survives a bridge restart. A fresh Available followed by a later Preparing can establish a new plug-in, including when Stop and Available share a timestamp. If Available and Preparing have the same timestamp, wait for a later report. Verify physical plug-in behavior and the car’s timer before relying on overnight charging.
 
 ## Recover a mode change
 
 The firmware key is `PlugAndChargeNoAuth`. Mode 0 uses authorization. Mode 1 allows charging without authorization. Mode 2 uses [Teltonika's Default ID](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7). The device setting can persist and [can affect charging after a power failure](https://wiki.teltonika-energy.com/images/1/13/Release_note_FW_1.11.6.pdf#page=4). This differs from Level 2 network security.
 
 - Keep the vehicle unplugged. A persistent write requires current manual permission, card-free opt-in, a verified writable key, fresh Available, no session, an explicit adjacent transition and a one-use request. A transition from 0 to 2 needs two separate approvals and a fresh connection between changes. A disconnected, pending or uncertain charger is unsuitable.
-- After a change, open **Checks → Access**. Verify the returned mode. If a request expired or remained pending, cancel only the unconsumed request. Do not delete private guard files or force a repeat by restarting.
+- After a change, open **Checks → Access**. Verify the returned mode. If a request expired or remained pending, cancel only the unconsumed request. Reopen the editor if another tab changed that request. Each confirmation or cancellation applies only to the displayed attempt. Do not delete private guard files or force a repeat by restarting.
 - A `RebootRequired` or ambiguous write remains blocked even if the stored value already looks correct. Verify the result using the manufacturer’s procedure. If a physical reboot is required, follow the manufacturer's instructions while unplugged. The wizard sends no reset. Once you can confirm the actual charger reboot and observed mode, return to Access and select **Confirm reboot and mode**. Reconnect the child within five minutes for a fresh matching read. The bridge cannot independently prove the physical reboot.
 - Use the reverse path to restore the previously recorded value. From 2 return to 1, verify, reconnect and return to 0 if that was the original setting. Stop at the original value. If a read fails, the key is read-only or the observed state differs, use the authorized vendor management method. Do not assume that disabling OCPP restores the prior setting.
 
