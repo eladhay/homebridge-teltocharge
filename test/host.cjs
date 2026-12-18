@@ -42,7 +42,7 @@ async function runtime(root=process.env.TELTO_PACKAGE || join(__dirname,'..')) {
     const on=o.getCharacteristic(api.hap.Characteristic.On)
     const use=o.getCharacteristic(api.hap.Characteristic.OutletInUse)
     return {on,use,read:async()=>[await on.handleGetRequest(),await use.handleGetRequest()],
-      write:b=>on.handleSetRequest(b)}
+      write:(value,connection,context)=>on.handleSetRequest(value,connection,context)}
   }
   return {api,messages,accessories,launch,home,close:()=>api.emit('shutdown')}
 }

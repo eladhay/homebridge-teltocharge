@@ -200,3 +200,52 @@ test('A duplicate positive StartTransaction cannot reopen a finished session',()
   assert.equal(replay(),'Invalid')
   assert.equal(s.read().on,false)
 })
+
+test('A waiting request is opt-in, one-shot, and needs a matching real transaction for Stop',async()=>{
+  const {s,call,status,tick,sent,ack,start,stop}=lab({allowedTags:[],allowWaitingStart:true})
+  call('BootNotification',boot)
+  status('SuspendedEVSE')
+  await assert.rejects(s.write(true))
+  tick(12000)
+  status('SuspendedEVSE')
+  assert.equal(s.read().on,null)
+  await assert.rejects(s.write(false))
+  assert.equal(s.read().canStart,true)
+  assert.equal(sent.length,0)
+  const pending=s.write(true)
+  ack()
+  assert.equal(s.read().canStop,false)
+  assert.equal(start().idTagInfo.status,'Accepted')
+  await pending
+  assert.equal(s.read().canStop,true)
+  const end=s.write(false)
+  assert.equal(sent[1][3].transactionId,41)
+  ack()
+  stop()
+  status('SuspendedEVSE')
+  await end
+  assert.equal(s.read().on,false)
+  assert.deepEqual(sent.map(frame=>frame[2]),['RemoteStartTransaction','RemoteStopTransaction'])
+})
+test('No waiting retries, inferred transaction IDs or starts after contrary evidence', async()=>{
+  for (const why of ['declined','meter','charging','vehicle','stale','disconnect','badStart','notEnabled','localTags']) {
+    const {s,call,tick,status,sent,ack,start}=lab({allowedTags:why==='localTags'?['LOCAL']:[],allowWaitingStart:why!=='notEnabled'})
+    call('BootNotification',boot)
+    tick(13000)
+    status('SuspendedEVSE')
+    if (why==='declined') {
+      const rejected=assert.rejects(s.write(true),/rejected/)
+      ack('Rejected')
+      await rejected
+    }
+    if (why==='meter') call('MeterValues',{connectorId:1,meterValue:[],transactionId:231})
+    if (why==='charging') {status('Charging');status('SuspendedEVSE')}
+    if (why==='vehicle') {status('SuspendedEV');status('SuspendedEVSE')}
+    if (why==='badStart') assert.equal(start('OTHER').idTagInfo.status,'Invalid')
+    if (why==='stale') tick(121000)
+    if (why==='disconnect') s.detach()
+    await assert.rejects(s.write(true),undefined,why)
+    await assert.rejects(s.write(false),undefined,why)
+    assert.equal(sent.length,why==='declined'?1:0,why)
+  }
+})

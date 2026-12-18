@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.2
+
+- Shows fresh paused reports as inactive when no session is confirmed and requires a verified transaction for Stop.
+- Requires an authenticated HomeKit connection for real writes and limits OCPP peers to the selected local subnet.
+- Adds an optional, manually initiated request for a waiting station and tests for repeated attempts, conflicting telemetry and unpaired clients.
+
 ## 0.1.0-preview.1
 
 - Introduces a single HomeKit outlet for a TeltoCharge EVC121 session and its charging status.

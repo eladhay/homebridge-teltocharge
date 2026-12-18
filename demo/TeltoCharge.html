@@ -148,11 +148,13 @@ function check(condition) {
 }
 
 class Station {
-  constructor({serial,manual=false,allowedTags=[],makeTag,makeTransaction,
+  constructor({serial,manual=false,allowedTags=[],allowWaitingStart=false,makeTag,makeTransaction,
     now=Date.now,clock=()=>performance.now(),change=()=>{}}) {
     this.serial=serial
     this.manual=manual === true
     this.tags=new Set(allowedTags)
+    this.allowWaitingStart=this.manual && allowWaitingStart===true && !this.tags.size
+    this.waitingBlocked=false
     this.makeTag=makeTag
     this.makeTransaction=makeTransaction
     this.now=now
@@ -170,6 +172,7 @@ class Station {
   }
 
   detach() {
+    if (this.transaction) this.waitingBlocked=true
     if (this.pending) this.finish('unknown')
     this.late=null
     this.stopCheck=null
@@ -194,15 +197,20 @@ class Station {
     const known=!!this.transaction
     const idle=status==='Available' || status==='Finishing'
     const lock=!!this.pending || this.blocked
+    // Optional single paired request while this model is withholding power.
+    // This does not infer an idle transaction or allow stopping an unknown one.
+    const waiting=this.allowWaitingStart && !this.waitingBlocked && status==='SuspendedEVSE' &&
+      this.clock()-this.bootAt>=12000
     // A suspended car may have a valid open transaction. Charging is
     // reported separately. No battery level is deduced from a wallbox.
     let on=known || status==='Charging'
-    if (!usable || (idle && known) || (!on && (this.blocked || activeStates.has(status)))) on=null
+    if (!usable || (idle && known) || (!on && (this.blocked || (activeStates.has(status) &&
+        !(status==='SuspendedEVSE' && row.afterStop))))) on=null
     return {
       status:this.stationFault ? 'Faulted' : status,
       on, inUse:usable ? status==='Charging' : null,
       canStart:!!(usable && this.manual && !lock && !known &&
-        (status==='Preparing' || (status==='Finishing' && row.afterStop))),
+        (status==='Preparing' || waiting || (status==='Finishing' && row.afterStop))),
       canStop:!!(usable && this.manual && !lock && known && !idle),
       pending:this.pending?.type || null, uncertain:this.blocked
     }
@@ -246,6 +254,7 @@ class Station {
     const state=this.read()
     if (value===state.on && !this.blocked) return
     if (value ? !state.canStart : !state.canStop) throw Error('unconfirmed')
+    if (value && state.status==='SuspendedEVSE') this.waitingBlocked=true
     const type=value ? 'start' : 'stop'
     const tag=value ? this.makeTag() : undefined
     const tx=this.transaction?.id
@@ -313,6 +322,8 @@ class Station {
     const error=code=>[4,id,code,'',{}]
     let reply
     if (action==='BootNotification') {
+      if (this.transaction) this.waitingBlocked=true
+      this.bootAt=this.clock()
       const serial=payload.chargePointSerialNumber ?? payload.chargeBoxSerialNumber
       this.verified=short(this.serial,25) && serial===this.serial &&
         short(payload.chargePointVendor,20) && short(payload.chargePointModel,20) &&
@@ -372,6 +383,7 @@ class Station {
       case 'StopTransaction': return this.stop(p)
       case 'MeterValues':
         check(p.connectorId===1 && Array.isArray(p.meterValue))
+        if (!this.transaction && p.transactionId!=null) this.waitingBlocked=true
         // Meter values can be historical. Never use them to refresh the cable,
         // infer a transaction ID, or authorize a subsequent Home command.
         return {}
@@ -411,7 +423,8 @@ class Station {
       this.boundary=timestamp
     }
     this.lastEvent=timestamp
-    const afterStop=status==='Finishing' && !!(this.justStopped || this.last?.afterStop)
+    const afterStop=(status==='Finishing' || status==='SuspendedEVSE') && !!(this.justStopped || this.last?.afterStop)
+    if (status==='Charging' || status==='SuspendedEV') this.waitingBlocked=true
     this.justStopped=false
     this.last={at:this.clock(),timestamp,status,afterStop}
     if (badStates.has(status) || status==='Available') {
@@ -420,6 +433,7 @@ class Station {
     }
     if (badStates.has(status)) this.finish('unknown')
     if (status==='Available') {
+      this.waitingBlocked=false
       if (this.pending && (this.pending.type==='start' || !this.pending.observed)) this.finish('unknown')
       this.transaction=this.stopCheck=null
       this.blocked=false
@@ -428,6 +442,7 @@ class Station {
   }
 
   start(p) {
+    this.waitingBlocked=true
     check(p.connectorId===1 && short(p.idTag,20) && Number.isSafeInteger(p.meterStart) && p.meterStart>=0)
     const t=when(p.timestamp)
     check(Number.isFinite(t))
@@ -462,6 +477,7 @@ class Station {
     this.boundary=this.lastEvent=Math.max(this.lastEvent,t)
     this.late=this.stopCheck=null
     this.justStopped=true
+    this.waitingBlocked=false
     this.blocked=false
     if (this.last?.status==='Finishing') this.last.afterStop=true
     if (activeStates.has(this.last?.status)) this.last=null

@@ -5,6 +5,22 @@ const {createHash}=require('node:crypto')
 const ID='homebridge-teltocharge'
 const ALIAS='TeltoCharge'
 
+// A fresh pause is useful to Home even when we did not see the transaction
+// begin. Keep this display fallback out of authorization and write checks.
+function homeValue(state,field) {
+  if (field==='on' && state.on===null && state.inUse===false &&
+      !state.uncertain && !state.pending &&
+      ['SuspendedEVSE','SuspendedEV'].includes(state.status)) return false
+  return state[field]
+}
+
+// A bridge can allow unauthenticated accessory requests. Only a verified
+// HAP connection may send a physical command, regardless of that host option.
+function paired(connection) {
+  try { return connection?.isAuthenticated?.()===true }
+  catch { return false }
+}
+
 module.exports=function register(api) {
   const {Service,Characteristic:C,HapStatusError,HAPStatus:H,uuid}=api.hap
   const unavailable=()=>new HapStatusError(H.SERVICE_COMMUNICATION_FAILURE)
@@ -63,7 +79,7 @@ module.exports=function register(api) {
         .setCharacteristic(C.Model,demo?'Simulated EVC121':'TeltoCharge EVC121')
         .setCharacteristic(C.SerialNumber,demo?'SAMPLE':createHash('sha256').update(uid).digest('hex').slice(0,12))
       const refresh=state=>{
-        on.updateValue(state.on ?? unavailable())
+        on.updateValue(homeValue(state,'on') ?? unavailable())
         used.updateValue(state.inUse ?? unavailable())
       }
       if (demo) {
@@ -78,18 +94,23 @@ module.exports=function register(api) {
       }
       const station=this.connection.station
       const read=field=>()=>{
-        const value=station.read()[field]
+        const value=homeValue(station.read(),field)
         if (value===null) throw unavailable()
         return value
       }
       used.onGet(read('inUse'))
-      on.onGet(read('on')).onSet(async value=>{
+      on.onGet(read('on')).onSet(async (value,context,connection)=>{
         if (this.stopped || !station.manual) throw new HapStatusError(H.READ_ONLY_CHARACTERISTIC)
+        if (!demo && !paired(connection)) throw new HapStatusError(H.INSUFFICIENT_AUTHORIZATION)
         try {
+          if (!demo) this.log.info(value?'Home requested Start.':'Home requested Stop.')
           await station.write(value)
           if (this.stopped || station.read().on!==value) throw Error('unknown')
+          if (!demo) this.log.info(value?'Session is on.':'Session is off.')
         } catch (error) {
           if (error.message==='unknown') this.log.warn('Session command unconfirmed. Check the car before any further action.')
+          if (error.message==='rejected') this.log.warn('The station declined the Home request.')
+          if (error.message==='unconfirmed') this.log.warn('No command sent. Check connector and session status.')
           if (error.message==='busy') throw new HapStatusError(H.RESOURCE_BUSY)
           throw unavailable()
         }

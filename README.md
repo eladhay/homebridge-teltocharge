@@ -4,7 +4,7 @@
 
 Check charging status and request a session start or stop from one Apple Home accessory. The car keeps its own schedule and battery target. No XPENG account, Bluetooth adapter or separate HOOBS box is required by the plugin.
 
-**Private preview · 0.1.0-preview.1** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
+**Private preview · 0.1.0-preview.2** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
 
 The demo works offline. Hardware behavior and the way Apple Home displays the accessory still need a supervised check. **Leave OCPP off on the real charger while trying the demo.** Connecting any OCPP server can change plug-in authorization.
 
@@ -26,11 +26,14 @@ The plugin exposes a standard HomeKit outlet. Turning it on requests a wallbox s
 | Example | On | Outlet in use |
 | --- | --- | --- |
 | Cable unplugged or ready without a session | No | No |
+| Station paused, no locally confirmed session | No | No |
 | Session open, car or station has paused | Yes | No |
 | Wallbox reports charging | Yes | Yes |
 | Fault, disconnected or stale data | Fresh read fails | Fresh read fails |
 
 **In use** follows a fresh connector `Charging` report. It cannot establish the battery percentage or measured power. HomeKit can retain a previous value on screen until the next read. Check the car when a command is uncertain. We still need to verify where the Home app displays the second reading.
+
+An idle tile can mean the car is plugged in and waiting. An unmatched paused report cannot authorize Stop. Live commands require an authenticated Apple Home connection, including on Homebridge hosts with insecure accessory access enabled. Use the Home app to test the switch.
 
 ## How it connects
 

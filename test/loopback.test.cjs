@@ -52,6 +52,17 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   await Promise.all([client('incorrect-password'),client(password,'b'),client(password,'','ocpp2.0.1')]
     .map(wrong=>assert.rejects(once(wrong,'open'),/403/)))
   const tile=h.home(h.accessories[0])
+  const paired={isAuthenticated:()=>true}
+  const authDenied=code=>code===h.api.hap.HAPStatus.INSUFFICIENT_AUTHORIZATION
+  const unavailable=code=>code===h.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE
+  async function denyUnpaired(value) {
+    // The HAP write context is not a connection, even if it has a similar shape.
+    for (const connection of [undefined,{}, {isAuthenticated:()=>false},
+      {isAuthenticated:()=>1}, {isAuthenticated:()=>{throw Error('closed')}}]) {
+      await assert.rejects(tile.write(value,connection,paired),authDenied)
+      assert.equal(p.connection.station.read().pending,null)
+    }
+  }
   await assert.rejects(tile.read())
   const ws=client()
   t.after(()=>ws.terminate())
@@ -71,9 +82,25 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   const stamp=()=>new Date().toISOString()
   const status=name=>call('StatusNotification',{connectorId:1,status:name,errorCode:'NoError',timestamp:stamp()})
   assert.equal((await call('BootNotification',boot)).status,'Accepted')
+  // A wallbox can emit queued samples from before the accepted boot.
+  await call('StatusNotification',{connectorId:1,status:'Available',errorCode:'NoError',
+    timestamp:new Date(Date.now()-4000).toISOString()})
+  await assert.rejects(tile.read())
+  for (const pause of ['SuspendedEVSE','SuspendedEV']) {
+    await status(pause)
+    assert.deepEqual(await tile.read(),[false,false])
+    assert.deepEqual([tile.on.value,tile.use.value],[false,false])
+    assert.equal(p.connection.station.read().on,null)
+    await assert.rejects(tile.write(false,paired),unavailable)
+    await assert.rejects(tile.write(true,paired),unavailable)
+  }
+  await status('Faulted')
+  await assert.rejects(tile.read())
   await status('Preparing')
   assert.deepEqual(await tile.read(),[false,false])
-  const start=tile.write(true)
+  await denyUnpaired(true)
+  assert.deepEqual(await tile.read(),[false,false])
+  const start=tile.write(true,paired)
   const request=await next()
   assert.equal(request[2],'RemoteStartTransaction')
   assert.deepEqual(Object.keys(request[3]).sort(),['connectorId','idTag'])
@@ -86,9 +113,13 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   await start
   assert.equal(tx.idTagInfo.status,'Accepted')
   assert.deepEqual(await tile.read(),[true,false])
+  await status('SuspendedEVSE')
+  assert.deepEqual(await tile.read(),[true,false])
   await status('Charging')
   assert.deepEqual(await tile.read(),[true,true])
-  const stop=tile.write(false)
+  await denyUnpaired(false)
+  assert.deepEqual(await tile.read(),[true,true])
+  const stop=tile.write(false,paired)
   const req=await next()
   assert.deepEqual(req.slice(2),['RemoteStopTransaction',{transactionId:tx.transactionId}])
   send([3,req[1],{status:'Accepted'}])
@@ -109,7 +140,7 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   await closed
   await new Promise(r=>setTimeout(r,25))
   await assert.rejects(tile.read())
-  await assert.rejects(tile.write(false))
+  await assert.rejects(tile.write(false,paired),unavailable)
   for (const secret of [password,passwordHash,serial,idTag,identity]) assert.ok(!h.messages.join('').includes(secret))
   h.close()
   // A configuration editor alone cannot change the host permission.
@@ -143,8 +174,15 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   }
   assert.deepEqual(probe.messages.filter(line=>line.startsWith('Inspection · connector')),
     ['Inspection · connector 1 · Available','Inspection · connector 1 · Preparing'])
+  for (const state of ['SuspendedEVSE','SuspendedEV']) {
+    await notify('StatusNotification',{connectorId:1,status:state,errorCode:'NoError',timestamp:stamp()})
+    assert.deepEqual(await readOnly.read(),[false,false])
+    assert.deepEqual([readOnly.on.value,readOnly.use.value],[false,false])
+    await assert.rejects(readOnly.write(false))
+    await assert.rejects(readOnly.write(true))
+  }
   assert.equal((await notify('Authorize',{idTag:'SCHEDULE'})).idTagInfo.status,'Invalid')
-  await assert.rejects(readOnly.write(true))
+  await assert.rejects(readOnly.write(true,paired),code=>code===probe.api.hap.HAPStatus.READ_ONLY_CHARACTERISTIC)
   for (const secret of [password,passwordHash,serial,'SCHEDULE','UNTRUSTED',identity])
     assert.ok(!probe.messages.join('').includes(secret))
   const finished=once(mock,'close')

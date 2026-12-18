@@ -38,6 +38,12 @@ homebridge -U /path/to/lab-storage -P /path/to/lab-project/node_modules --strict
 
 The files belong to the Homebridge service account under `<Homebridge storage>/teltocharge/`. The directory must be private (`0700`). Each file must be a regular file owned by that account with mode `0600`. Include the TLS server certificate chain in `cert.pem`, the corresponding private key in `key.pem` and the binding in `connection.json`. Keep all three files out of Git, screenshots and ordinary plugin settings.
 
+Use a dedicated child bridge with its own pairing identity. The first addition requires one restart of the parent. Pair the new bridge from the Homebridge UI child bridge settings. Live Start and Stop require an authenticated HomeKit connection. The listener accepts peers on the selected IPv4 subnet. A different routed network will not connect.
+
+For a TeltoCharge Level 2 field labeled **Password[hex-string]**, provision 20 random bytes represented as 40 hexadecimal characters. Store the SHA-256 digest of the decoded bytes in the private binding. Select the matching public root in the Teltonika app. Keep its private key off the phone. A supervised connection has validated this format on EVC121 firmware 1.16.6.
+
+The optional local `allowWaitingStart` field defaults to false. With manual mode and no allowed tags, true permits a single user-requested Start from a fresh `SuspendedEVSE` report after a 12-second startup observation period. A pause does not prove the connector is free. The station may decline. A meter report with a transaction ID, an observed active session or a previous attempt blocks this waiting request until a verified stop or unplug. A meter report never supplies a Stop ID. No command is sent automatically. Never use the control to test whether an existing session is active. Make sure immediate charging is acceptable before tapping.
+
 This example is deliberately incomplete. The loopback address is for local tests only. The password hash and station identifiers must be supplied privately. The server never needs an XPENG login.
 
 ```json
