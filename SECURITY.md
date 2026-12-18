@@ -2,6 +2,10 @@
 
 This private preview is for a single charger on a trusted network. Use the offline simulator to evaluate the controls. A successful simulation establishes how the software handles a given message sequence. Only a supervised test can establish how a particular wallbox and car behave.
 
+## Host versions
+
+Use a maintained Homebridge 2 installation for a new deployment. Homebridge 1.11.4 includes `semver` 7.7.4, which is affected by [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6). This is a host dependency. TeltoCharge does not bundle it. An existing hub may use its own dependency versions. Keep host updates under the control of the administrator or vendor. Do not downgrade Homebridge or replace individual hub libraries for this plugin.
+
 ## Before connecting a station
 
 - Keep OCPP off on the wallbox during software tests. Selecting **Inspect** in the plugin still makes it an OCPP server. It denies authorization requests and can interrupt normal plug-in charging. Use it only with the car unplugged during a planned test.

@@ -1,6 +1,6 @@
 # Development and verification
 
-The initial target is Homebridge 2.5.1 on a Mac mini. The GitHub workflow runs on Linux with Node 22, 24 and 26. It exercises the Homebridge libraries in isolation. Apple Home rendering, charger firmware behavior, local network access and HOOBS host compatibility need independent checks.
+The initial target is Homebridge 2.5.1 on a Mac mini. The GitHub workflow runs on Linux with Homebridge 2.5.1 on Node 22, 24 and 26, and with Homebridge 1.11.4 on Node 22 and 24. It exercises the Homebridge libraries in isolation. Apple Home rendering, charger firmware behavior, local network access and HOOBS host compatibility need independent checks.
 
 ## Set up the test environment
 
@@ -18,11 +18,14 @@ npm run check
 
 If a local copy of Homebridge is already available, set `HOMEBRIDGE_ROOT` to the package directory containing its `package.json`. The default is `/usr/local/lib/node_modules/homebridge`. The checks do not start the installed Homebridge service. The optional `host_dir` above can be discarded after testing.
 
+To check an existing Homebridge 1.11.4 integration on Node 22 or 24, repeat the isolated install above with a new temporary directory and `homebridge@1.11.4`. Keep Homebridge 2 on your normal server. The test runner checks both packages’ Node ranges and the plugin’s Homebridge range. CI also sets `HOMEBRIDGE_TEST_VERSION` to the exact selected version. A plugin can otherwise load and run tests after the host logs a version mismatch.
+
 ## Checks
 
 | Command | What it does |
 | --- | --- |
 | `node --test test/station.test.cjs` | Exercises the charging state machine without a network listener. |
+| `node --test test/hap-authorization.test.cjs` | Sends synthetic HomeKit requests through the host’s write handler and checks per-connection authorization, confirmation, timeout and recovery. |
 | `npm test` | Runs the source tests, including HomeKit accessory behavior and the simulated TLS exchange. |
 | `npm run demo` | Regenerates the standalone demo from the project sources. |
 | `npm run check` | Checks syntax, schema defaults, lockfile and generated demo, runs source tests, packs and installs offline, then runs Homebridge integration tests against the installed copy. |

@@ -9,6 +9,7 @@ function distribution(pkg) {
   assert.equal(pkg.name,name)
   assert.equal(pkg.main,'index.js')
   assert.equal(pkg.license,'MIT')
+  assert.deepEqual(pkg.engines,{node:'^22.12.0 || ^24 || ^26',homebridge:'^1.11.4 || ^2.0.0'})
   assert.deepEqual(pkg.repository,{type:'git',url:'git+'+project+'.git'})
   assert.equal(pkg.homepage,project+'#readme')
   assert.equal(pkg.bugs?.url,project+'/issues')

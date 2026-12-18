@@ -25,3 +25,11 @@ test('Both builds require the intended repo, Homebridge discovery metadata and n
       assert.throws(()=>distribution({...valid,...change}))
   }
 })
+test('A release cannot silently drop a tested bridge line or admit an older runtime',()=>{
+  for(const build of [first,preview]) {
+    for(const engines of [undefined,{...build.engines,homebridge:'^2.0.0'},
+      {...build.engines,homebridge:'>=1.8.4'},{...build.engines,node:'>=18'}]) {
+      assert.throws(()=>distribution({...build,engines}))
+    }
+  }
+})

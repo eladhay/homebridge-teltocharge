@@ -73,13 +73,22 @@ function verify(tmp) {
   assert.equal(schema.customUi,true)
   assert.equal(schema.schema.properties.mode.default,'off')
   assert.equal(schema.schema.properties.bindAddress.default,'127.0.0.1')
-  assert.equal(require(join(host,'package.json')).name,'homebridge')
+  // A Homebridge version mismatch can log an error yet still load the plugin.
+  // Check both manifests here, before accepting any integration results.
+  const bridge=require(join(host,'package.json'))
+  assert.equal(bridge.name,'homebridge')
+  if(process.env.HOMEBRIDGE_TEST_VERSION)
+    assert.equal(bridge.version,process.env.HOMEBRIDGE_TEST_VERSION,'Unexpected test host version')
+  const semver=require(require.resolve('semver',{paths:[host]}))
+  assert.ok(semver.satisfies(bridge.version,manifest.engines.homebridge),'Unsupported Homebridge test host')
+  assert.ok(semver.satisfies(process.version,bridge.engines.node),'Node version outside Homebridge range')
+  assert.ok(semver.satisfies(process.version,manifest.engines.node),'Node version outside plugin range')
 
   const scripts = dir=>readdirSync(join(root,dir)).filter(f=>/\.c?js$/.test(f)).map(f=>join(dir,f))
   const tests = scripts('test').filter(name=>name.endsWith('.test.cjs')).sort()
   const packedTests = tests.filter(name=>/TELTO_PACKAGE|require\(['"]\.\/host\.cjs['"]\)/
     .test(readFileSync(join(root,name),'utf8')))
-  for (const name of ['test/platform.test.cjs','test/loopback.test.cjs','test/host-lifecycle.test.cjs',
+  for (const name of ['test/platform.test.cjs','test/loopback.test.cjs','test/host-lifecycle.test.cjs','test/hap-authorization.test.cjs',
     'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/recovery-wire.test.cjs','test/native-wire.test.cjs']) {
     assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
   }

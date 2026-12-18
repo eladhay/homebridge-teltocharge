@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.15 · Private preview
+
+- Adds Homebridge 1.11.4 compatibility for Node 22 and 24 alongside Homebridge 2. Homebridge 2 remains the recommended host. The stable HOOBS 5.1.8 build is outside the supported range.
+- Checks the actual Homebridge and Node versions before testing. Exercises access control and charging confirmations through the host’s HomeKit write handler with simulated sessions.
+- Clarifies how to verify a managed plugin upgrade and where to check the host software versions. HOOBS checks remain limited to the lab.
+
 ## 0.1.0-preview.14 · Private preview
 
 - Keeps the HOOBS guide in charge of setup instructions when the host implements Homebridge’s Save button API. The 5.1.17 test build now leaves the bridge form enabled and avoids requesting private settings.

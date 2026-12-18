@@ -1,11 +1,13 @@
 # TeltoCharge on HOOBS
 
-**Lab only.** TeltoCharge requires Homebridge 2 and Node 22.12 or newer on the 22 line, Node 24 or Node 26. We have yet to verify a compatible HOOBS host. Leave your working hub on supported software. Never force installation, replace the runtime or change channels for this plugin.
+**Lab only.** A Homebridge library check cannot establish that a managed HOOBS hub will install and operate the plugin. Leave your working hub on supported software. Never force installation, replace the runtime or change channels for this plugin.
+
+Use Homebridge 2 for new installations. Existing Homebridge 1.11.4 integrations can run the plugin with Node 22.12 or later on the 22 line, or with Node 24. The plugin also accepts Node 26 when the host supports it. Check the versions of both the bridge and Node. Review the [host dependency notice](../SECURITY.md#host-versions) before testing.
 
 | HOOBS ARM64 package | Embedded bridge | Result with a virtual charger |
 | --- | --- | --- |
-| [5.1.8 stable](https://dl.hoobs.org/debian/dists/stable/main/binary-arm64/Packages) | Homebridge 1.8.4, HAP 0.11.19 | The extracted components restored the demo outlet. The host declares Node 18 or 20. |
-| [5.1.17 test channel](https://dl.hoobs.org/debian/dists/bleeding/main/binary-arm64/Packages) | Homebridge 1.11.4, HAP 0.14.3 | The extracted components restored the demo outlet on Node 22.24.0. Homebridge reported a version mismatch. |
+| [5.1.8 stable](https://dl.hoobs.org/debian/dists/stable/main/binary-arm64/Packages) | Homebridge 1.8.4, HAP 0.11.19 | Outside the supported range. The host declares Node 18 or 20. |
+| [5.1.17 test channel](https://dl.hoobs.org/debian/dists/bleeding/main/binary-arm64/Packages) | Homebridge 1.11.4, HAP 0.14.3 | The extracted components restored the demo outlet on Node 22.24.0 and 24.24.0. Test only with an administrator on an isolated, compatible bridge. |
 
 The lab used the JavaScript components on macOS. A managed hub install, native modules, Apple Home pairing and live vehicle behavior remain unverified.
 
@@ -30,6 +32,10 @@ Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port an
 ## Prepare a dedicated bridge
 
 Continue beyond the demo only on a host that meets both sets of requirements. Use a simulated station for the first test and a single backend for any real charger.
+
+**Protect bridge exports and full backups.** HOOBS can include the entire `teltocharge/` directory in a `.bridge` export or a `.backup` archive, including the private key. Store backups encrypted and never attach them to support requests. Before enabling a restored bridge, verify the installed version, service account, directory ownership and private file permissions. Keep the original and restored listener from running at the same time.
+
+On installation or upgrade, reopen the bridge, confirm the **installed version** against the intended package, and check the startup log for that version. An older copy can remain after a failed upgrade. If the wrong version loads or you see an engine mismatch, stop before enabling OCPP.
 
 1. Confirm a restorable backup, the wallbox’s previous settings, local access to the car and charger, and a time when charging can be interrupted. **Unplug the car.** Inspection denies authorization. Keep OCPP off until the listener is ready.
 2. Use an authenticated HOOBS client and a dedicated TeltoCharge bridge. [Guided installation](https://hoobs.com/documentation/guided-installation/) lets you choose a new bridge for a listed plugin. This private preview requires a separately staged, compatible package. Do not install it globally over the hub software.

@@ -15,13 +15,17 @@ concurrency:
 
 jobs:
   preview:
-    name: Node ${{ matrix.node }} · Homebridge 2.5.1
+    name: Node ${{ matrix.node }} · Homebridge ${{ matrix.homebridge }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24, 26]
+        homebridge: ['1.11.4', '2.5.1']
+        exclude:
+          - node: 26
+            homebridge: '1.11.4'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -31,11 +35,14 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Prepare local dependencies and isolated Homebridge libraries
+        env:
+          HOMEBRIDGE_TEST_VERSION: ${{ matrix.homebridge }}
         run: |
           openssl version
           npm ci --engine-strict --ignore-scripts --no-audit --no-fund
-          npm install --prefix "$RUNNER_TEMP/host" --engine-strict --ignore-scripts --no-audit --no-fund --no-save homebridge@2.5.1
+          npm install --prefix "$RUNNER_TEMP/host" --engine-strict --ignore-scripts --no-audit --no-fund --no-save "homebridge@$HOMEBRIDGE_TEST_VERSION"
       - name: Verify the demo, simulator, loopback TLS and offline package
         env:
           HOMEBRIDGE_ROOT: ${{ runner.temp }}/host/node_modules/homebridge
+          HOMEBRIDGE_TEST_VERSION: ${{ matrix.homebridge }}
         run: npm run check

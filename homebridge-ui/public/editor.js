@@ -636,7 +636,7 @@
     document.querySelector('#tc footer button').hidden=true
     view.innerHTML=`<div class="kicker">Dedicated bridge</div><h2>Set up on HOOBS</h2>
       <p class="hint">Use the bridge form for the name, mode, address and port. Keep passwords and keys private.</p>
-      ${msg('HOOBS 5.1.8 and 5.1.17 include Homebridge 1.x. This plugin requires Homebridge 2. Use a virtual car in a separate lab. Keep your real charger on its working setup.','attention')}
+      ${msg('HOOBS 5.1.8 is outside the supported range. The 5.1.17 checks used a simulated hub. Try a virtual car in a separate lab and keep your charger on its working setup.','attention')}
       ${box('<h3>1 · Try a virtual car</h3><p>From the plugin folder, run the guide in a private terminal and choose <b>demo</b>.</p><div class="copyLine"><code>node tools/hoobs-setup.cjs</code></div><small>The terminal demo uses no charger, port or saved profile.</small>','panel')}
       ${box('<h3>2 · Show the outlet</h3><p>Choose <b>Connection → demo</b> and name the outlet. Wait at least one second after your last edit. Check the mode below, save, then reopen the form to confirm all four fields.</p>'+
         '<p><strong id="tc-form-mode" role="status">Waiting for the bridge form.</strong></p>'+
