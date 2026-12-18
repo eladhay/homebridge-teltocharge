@@ -6,7 +6,7 @@ Check charging status and request a session start or stop from one Apple Home ac
 
 **Private preview · 0.1.0-preview.8** · One Teltonika EVC121 wallbox · Target host is Homebridge on a Mac mini.
 
-The demo works offline. On a physical EVC121, Apple Home showed On during a car-initiated charge. Homebridge also returned to Off after the car stopped. With no-authorization mode 1, a paired Home Start returned `NotSupported` in both `Preparing` and `Finishing`. In [Default ID mode 2](docs/INSTALL.md#supervised-default-id-trial) a paired Home Start opened a confirmed session while the vehicle paused. Test manual control and overnight charging separately. The demo needs no change to the real charger.
+**Live result on EVC121 firmware 1.16.6** · A paired Apple Home tap started a real charge in [Default ID mode 2](docs/INSTALL.md#supervised-default-id-trial). A second tap stopped it. The driver verified both results in the car app. No NFC card was needed. The test began with the cable already connected and the vehicle schedule disabled. The offline demo needs no changes to the real charger.
 
 ## Try it in a browser
 
@@ -50,10 +50,13 @@ The plugin sends no automatic Start on connection, scheduling, power loss or rec
 
 ## Evidence and limitations
 
+- In native mode 1, Home correctly displayed a car-initiated charge, but the charger returned `NotSupported` for remote Start in both `Preparing` and `Finishing`. The bridge received no transaction ID for Stop in that test.
+- In mode 2 the wallbox accepted a paired Start. The bridge answered the authorization automatically and received a matching transaction. The wallbox reported `SuspendedEV`, then `Charging` four seconds after the tap. A paired Stop closed that transaction and returned the outlet to Off in about one second. A separate paused session had On true and In Use false.
+- These results cover the supervised, already-connected car. Automatic operation on a new cable insertion, a vehicle timer, loss of power and bridge downtime still need independent checks.
 - Automated checks use real Homebridge libraries, a simulated charge point, a temporary TLS endpoint on loopback and an offline installation of the packed module. See [the workflow](https://github.com/eladhay/homebridge-teltocharge/actions/workflows/verify.yml) and [test instructions](DEVELOPMENT.md).
 - A command acknowledgement alone cannot confirm the session. A timeout returns an error to Home. An accepted request may still complete later. No command is replayed automatically.
 - A matching `NotSupported` or `NotImplemented` reply without a conflicting transaction fails the write while retaining fresh readings. Home can briefly show an error. Duplicate Start taps are suppressed until a fresh Available report or an observed new session. An unsupported Stop is suppressed for that transaction. These guards live in the child process.
 - A reconnect discards the transaction ID. If the wallbox then reports charging, the plugin can report that state but cannot stop the session without a verified transaction. Use the car’s controls. Session recovery across process restarts is outside this preview.
-- The test fixture targets the EVC121 family with v1.16.6. Level 2 authentication, a local TLS chain and fresh reports have been observed on a physical station. Test session restart, power recovery and bridge downtime before depending on automatic charging. This project implements a limited OCPP subset and has no vendor, Homebridge or HOOBS certification.
+- The physical test used OCPP security Level 2 and a local TLS chain. This project implements a limited OCPP subset and has no vendor, Homebridge or HOOBS certification.
 
 [Teltonika product families](https://wiki.teltonika-energy.com/view/TeltoCharge_product_codes) · [TeltoCharge connectivity](https://wiki.teltonika-energy.com/view/22_kW_TeltoCharge_Functionalities) · [EVC1 firmware notes](https://wiki.teltonika-energy.com/view/Firmware) · [OCPP security](https://openchargealliance.org/ocpp-info-whitepapers/ocpp-1-6-security-whitepaper-4th-edition/)
