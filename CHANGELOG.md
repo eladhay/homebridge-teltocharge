@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.0-preview.7
+
+- Supports a supervised Default ID trial and a separately authorized return to no-authorization mode. Requires a private opt-in, matching station, fresh idle report, single-use permit and readback.
+- Documents the observed card-free charge status and the refused remote Start from two different connector states in mode 1.
+
 ## 0.1.0-preview.6
 
 - Keeps fresh Home readings available when the station explicitly reports an unsupported action. The write still fails. Repeated taps cannot resend that Start until an unplug report or a confirmed session, or that Stop for the same transaction.

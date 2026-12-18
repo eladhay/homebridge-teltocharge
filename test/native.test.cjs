@@ -70,3 +70,53 @@ test('A lost reply, reboot request or rejection never causes a reset or another 
     assert.deepEqual(frames.map(x=>x[2]),['GetConfiguration','ChangeConfiguration','GetConfiguration'])
   }
 })
+
+test('Default ID needs private opt-in and a confirmed mode. Changing modes needs its own permit',()=>{
+  for(const [from,to] of [['1','2'],['2','1']]){
+    const attempts=[]
+    const {s,answer,tick,frames,boot}=fixture({allowDefaultId:true,
+      consumeNativePermit:(prior,next)=>{attempts.push([prior,next]);return attempts.length===1}
+    },'Finishing')
+    answer(read(from))
+    tick()
+    assert.deepEqual(attempts,[[from,to]])
+    assert.deepEqual(frames[1].slice(2),['ChangeConfiguration',{key,value:to}])
+    assert.equal(s.changingMode,true)
+    assert.equal(s.plugAndCharge,false)
+    answer({status:'Accepted'})
+    assert.deepEqual(frames[2].slice(2),['GetConfiguration',{key:[key]}])
+    answer(read(to))
+    assert.equal(s.plugAndCharge,true)
+    assert.equal(s.changingMode,false)
+    tick()
+    assert.equal(attempts.length,1)
+    boot()
+    answer(read(to))
+    tick()
+    assert.equal(frames.filter(f=>f[2]==='ChangeConfiguration').length,1)
+  }
+  const base=fixture()
+  base.answer(read('2'))
+  base.tick()
+  assert.equal(base.s.plugAndCharge,false)
+  assert.equal(base.frames.length,1)
+  const missing=fixture({allowDefaultId:true,consumeNativePermit:()=>false})
+  missing.answer(read('2'))
+  missing.tick()
+  assert.equal(missing.s.plugAndCharge,true)
+  assert.equal(missing.frames.length,1)
+})
+
+test('No mode changes on contrary evidence or any active state',()=>{
+  for(const status of ['Unknown','Charging','Faulted','SuspendedEV','SuspendedEVSE']){
+    const {answer,tick,frames}=fixture({allowDefaultId:true},status)
+    answer(read('1'));tick()
+    assert.equal(frames.length,1)
+  }
+  for(const key of ['pending','meterReference','transaction','waitingBlocked']){
+    const {s,answer,tick,frames}=fixture({allowDefaultId:true},'Finishing')
+    s[key]=true
+    answer(read('2'));tick()
+    assert.equal(frames.length,1)
+  }
+})

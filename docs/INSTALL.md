@@ -6,7 +6,7 @@ The first target is a Mac mini running Homebridge 2.5.1. The charger initiates t
 
 1. Try the [standalone demo](../demo/TeltoCharge.html). No Homebridge installation is required.
 2. For a developer check, follow [Development](../DEVELOPMENT.md). Run `npm run check`. It exercises Homebridge discovery and accessory handlers in a temporary environment. It uses no live config or pairing.
-3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.6.tgz`. The tarball includes its WebSocket dependency.
+3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.7.tgz`. The tarball includes its WebSocket dependency.
 4. Add the following platform entry to the lab instance's `platforms` array. Use a separate bridge identity for lab tests. Start that instance. The demo outlet starts ready and reacts to both switch directions. The browser demo is independent and lets you select more sample states.
 
 ```json
@@ -92,3 +92,9 @@ The station initiates plug-in transactions. The server never sends an automatic 
 An EVC121 on 1.16.6 with the cable already connected during the switch to mode 1 reported Finishing. The station answered a paired Start request with `CALLERROR NotSupported` before any authorization exchange. It reported no new session. [Teltonika’s restart fix](https://community.teltonika.lt/t/re-starting-charging-via-ocpp-fails/13750/4) addresses a different sequence after a confirmed stop. The cause of the commissioning refusal is still open.
 
 If that happens, check the vehicle and station before relying on a scheduled charge. Avoid repeated taps. At the next ordinary unplug, check for Available. When ready for immediate power, connect the car and watch for a confirmed transaction before pressing any control. Confirm power independently. Test Stop and restart only in a supervised window when a missed charge is acceptable.
+
+### Supervised Default ID trial
+
+Teltonika [also documents a default ID without an NFC card](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7). Mode 2 can persist and resume after a power failure. It may require a working backend. Enabling it does not guarantee remote session control. Confirm access, immediate charging and rollback with the owner first.
+
+With native mode already enabled, the optional private binding flag `allowDefaultId` permits handling mode 2 when verified by readback. The flag alone cannot switch modes. To test once from mode 1, an administrator can stage `try-default-id.json` using the same private format described above, from string 1 to string 2. A separately authorized `restore-no-auth.json` goes from string 2 to string 1 and requires the original trial record. Stage just one request at a time before connecting the idle station. Commissioning allows Available or Preparing. A trial or restore also allows Finishing without a known transaction. A new boot checks the value. A consumed marker prevents replay. Never remove the markers to force a second write. Verify the actual value and the car after each step.

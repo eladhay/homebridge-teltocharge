@@ -287,3 +287,41 @@ test('Native mode uses a short-lived private permit once, over TLS, then admits 
   ws.close()
   await once(ws,'close')
 })
+
+test('Default ID and rollback need matching one-use permissions for this station',t=>{
+  const {tmp,dir,passwordHash,serial,identity}=credentials(t)
+  const {readBinding}=require(join(process.env.TELTO_PACKAGE || join(__dirname,'..'),'lib','server.js'))
+  const config={mode:'manual',bindAddress:'127.0.0.1',port:9443}
+  function bind(allowDefaultId,nativeNoAuth=true){
+    fs.writeFileSync(join(dir,'connection.json'),JSON.stringify({...config,serial,identity,
+      passwordHash,nativeNoAuth,allowDefaultId}),{mode:0o600})
+    return readBinding(tmp,config)
+  }
+  function permit(name,from,to,fields={}){
+    fs.writeFileSync(join(dir,name+'.json'),JSON.stringify({serial,identity,from,to,
+      key:'PlugAndChargeNoAuth',created:Date.now(),...fields}),{mode:0o600})
+  }
+  assert.throws(()=>bind(true,false))
+  const trial='try-default-id',restore='restore-no-auth'
+  permit(trial,'1','2')
+  assert.equal(bind(false).consumeNativePermit('1','2'),false)
+  const b=bind(true)
+  permit(restore,'2','1')
+  assert.equal(b.consumeNativePermit('2','1'),false)
+  assert.equal(b.consumeNativePermit('1','0'),false)
+  assert.equal(b.consumeNativePermit('0','2'),false)
+  for(const invalid of [{serial:'WRONG'},{created:Date.now()-400000},{key:'OTHER'},{to:'1'},{from:'2'}]){
+    permit(trial,'1','2',invalid)
+    assert.equal(b.consumeNativePermit('1','2'),false)
+  }
+  permit(trial,'1','2')
+  assert.equal(b.consumeNativePermit('1','2'),true)
+  permit(trial,'1','2')
+  assert.equal(b.consumeNativePermit('1','2'),false)
+  permit(restore,'2','1',{identity:'OTHER'})
+  assert.equal(b.consumeNativePermit('2','1'),false)
+  permit(restore,'2','1')
+  assert.equal(b.consumeNativePermit('2','1'),true)
+  permit(restore,'2','1')
+  assert.equal(b.consumeNativePermit('2','1'),false)
+})
