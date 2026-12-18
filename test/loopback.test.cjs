@@ -115,8 +115,44 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   // A configuration editor alone cannot change the host permission.
   const changed=await runtime()
   assert.equal(changed.launch({...config,mode:'inspect'}).connection,undefined)
+  // Inspect must distinguish an unplugged station from an idle car even
+  // when both states produce precisely the same two HomeKit booleans.
+  const inspect={...config,mode:'inspect'}
+  fs.writeFileSync(file,JSON.stringify({...inspect,serial,identity,passwordHash,allowedTags:[]}))
+  const probe=await runtime()
+  t.after(probe.close)
+  const listener=probe.launch(inspect)
+  await listener.connection.ready
+  const readOnly=probe.home(probe.accessories[0])
+  const mock=client()
+  t.after(()=>mock.terminate())
+  await once(mock,'open')
+  async function notify(name,payload) {
+    const callId='p'+(++seq)
+    mock.send(JSON.stringify([2,callId,name,payload]))
+    const [data]=await once(mock,'message',{signal:AbortSignal.timeout(2500)})
+    const message=JSON.parse(data.toString())
+    assert.deepEqual(message.slice(0,2),[3,callId])
+    return message[2]
+  }
+  await notify('BootNotification',boot)
+  for (const state of ['Available','Preparing','Preparing']) {
+    await notify('StatusNotification',{connectorId:1,status:state,errorCode:'NoError',timestamp:stamp(),
+      info:'UNTRUSTED'})
+    assert.deepEqual(await readOnly.read(),[false,false])
+  }
+  assert.deepEqual(probe.messages.filter(line=>line.startsWith('Inspection · connector')),
+    ['Inspection · connector 1 · Available','Inspection · connector 1 · Preparing'])
+  assert.equal((await notify('Authorize',{idTag:'SCHEDULE'})).idTagInfo.status,'Invalid')
+  await assert.rejects(readOnly.write(true))
+  for (const secret of [password,passwordHash,serial,'SCHEDULE','UNTRUSTED',identity])
+    assert.ok(!probe.messages.join('').includes(secret))
+  const finished=once(mock,'close')
+  mock.close()
+  await finished
+  probe.close()
   fs.chmodSync(file,0o644)
   const permissive=await runtime()
-  assert.equal(permissive.launch(config).connection,undefined)
+  assert.equal(permissive.launch(inspect).connection,undefined)
   changed.close(); permissive.close()
 })

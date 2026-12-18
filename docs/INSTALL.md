@@ -19,6 +19,12 @@ The first target is a Mac mini running Homebridge 2.5.1. The charger initiates t
 
 The built-in Homebridge configuration form reads [config.schema.json](../config.schema.json). The real station uses a different accessory identity from the demo. Changing a mode takes effect on bridge startup. A cached disabled accessory may remain visible but will reject reads and writes. Avoid linking this preview to any unattended automation.
 
+For an existing isolated Homebridge 2.5.1 lab, the following arguments select its storage and restrict plugin discovery. Substitute the lab’s actual directories. Keep them separate from production and give the lab its own bridge identity and unused HomeKit port.
+
+```sh
+homebridge -U /path/to/lab-storage -P /path/to/lab-project/node_modules --strict-plugin-resolution
+```
+
 ## Before a supervised network test
 
 **Keep the cable disconnected from the car.** Connecting to this plugin makes it the station’s management server. Even inspection can interfere with automatic plug-in charging. Plan a short, attended test away from any scheduled charge. Keep the original app, local access and a rollback available.
@@ -26,7 +32,7 @@ The built-in Homebridge configuration form reads [config.schema.json](../config.
 - Verify the owner’s approval, the installed Homebridge and Node versions, a restorable Homebridge backup and an isolated child bridge. Preserve existing bridges and pairing identities. Do not install into a working server just to try the browser demo.
 - Record original authorization, OCPP, current, load management and schedule settings locally. Check how the car normally behaves on plug-in. Leave vehicle scheduling and all electrical limits alone.
 - Choose a stable address on one trusted private interface of the Mac. Confirm local routing from the charger network. Use a certificate with the matching host name or IP in its subject alternative names. Confirm the wallbox trusts the issuer and supports TLS with Basic authentication. Never forward this port or disable certificate validation.
-- Establish how the station represents its OCPP password. The plugin checks the SHA-256 digest of the actual decoded Basic password bytes. Use a separate high-entropy random secret of at least 16 bytes. Some clients treat a displayed string as hex. Verify the format before provisioning. Do not use a personal password.
+- Establish how the station represents its OCPP password. The plugin checks the SHA-256 digest of the actual decoded Basic password bytes. Use a separate high-entropy random secret of 16 to 64 bytes within the charger’s supported range. Some clients treat a displayed string as hex. Verify the format before provisioning. Do not use a personal password.
 
 ### Local binding
 
@@ -52,7 +58,7 @@ In Plugin Config set **Connection**, **Bridge IPv4 address** and **Secure OCPP p
 
 1. Use `inspect` with the car unplugged. Start the isolated child bridge only after approval. Keep the station disconnected until the secure listener is ready. Nothing in the plugin enables OCPP on the charger.
 2. The intended server base URL is `wss://<trusted-host>:<port>/ocpp/`. The charger must append the case-sensitive identity, use it as the Basic username, and negotiate `ocpp1.6`. The plugin expects one authenticated connection and a matching BootNotification. Exact firmware behavior needs verification.
-3. Confirm that the listener accepts the device, then verify the unplugged status against the official app. A connection alone is insufficient. Generic model strings, a missing or mismatched serial, and unrecognized vendor names prevent verification. If the format differs, stop and review a sanitized example.
+3. Confirm the identity check and look for `Inspection · connector 1 · Available` in the isolated bridge log. Compare it with the official app and the disconnected cable. Home shows Off in both Available and Preparing. Its switch alone cannot confirm the cable state. Generic model strings, a missing or mismatched serial, and unrecognized vendor names prevent verification. If the format differs, stop and review a sanitized example.
 4. Restore the original OCPP setting before connecting a vehicle. Confirm the prior app behavior. If anything is unclear, leave the bridge in `off`.
 
 ### Physical controls require a separate test
