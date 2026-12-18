@@ -130,6 +130,8 @@ const MAX_AGE = 120000
 const COMMAND_MS = 6500
 const AUTH_WINDOW_MS = 30000
 const BOOT_SKEW_MS = 5000
+const RECOVERY_AGE = 48*60*60*1000
+const EVIDENCE_AGE = 30000
 const second = t => Math.floor(t/1000)*1000
 const STATUS = new Set(['Available','Preparing','Charging','SuspendedEV','SuspendedEVSE',
   'Finishing','Reserved','Unavailable','Faulted'])
@@ -152,17 +154,26 @@ function check(condition) {
 }
 
 class Station {
-  constructor({serial,manual=false,allowedTags=[],allowWaitingStart=false,plugAndCharge=false,makeTag,makeTransaction,
+  constructor({serial,manual=false,allowedTags=[],allowWaitingStart=false,plugAndCharge=false,makeTag,makeTransaction,recovery,
+    bindingCurrent=()=>true,
     now=Date.now,clock=()=>performance.now(),change=()=>{}}) {
     this.serial=serial
     this.manual=manual === true
+    this.bindingCurrent=bindingCurrent
     this.tags=new Set(allowedTags)
     this.allowWaitingStart=this.manual && allowWaitingStart===true && !this.tags.size
     this.plugAndCharge=plugAndCharge
-    // A transport reconnect is not evidence of a new cable session.
-    this.plugStoppedAt=null
-    this.plugFloor=0
-    this.waitingBlocked=false
+    // A disk record is only a candidate. No pending operation or permission
+    // to send a command survives a disconnect or a process restart.
+    this.recovery=this.manual ? recovery : null
+    this.recoveryFailed=false
+    const saved=this.recovery?.load(serial)
+    this.issued=saved?.issued ?? null
+    this.hold=saved?.hold ?? false
+    this.plugStoppedAt=saved?.stoppedAt ?? null
+    this.unpluggedAt=saved?.availableAt ?? null
+    this.plugFloor=this.plugStoppedAt ?? 0
+    this.waitingBlocked=!!this.issued || this.hold
     this.makeTag=makeTag
     this.makeTransaction=makeTransaction
     this.now=now
@@ -180,6 +191,81 @@ class Station {
     return this.verified && this.manual && !this.tags.size && this.plugAndCharge===true
   }
 
+  get needsRecovery() {
+    return this.verified && !!this.issued && !this.transaction && !this.hold &&
+      this.now()>=this.issued.t && this.now()-this.issued.t<RECOVERY_AGE
+  }
+
+  saveSession(issued,stoppedAt,hold=false,availableAt=null) {
+    if (!this.recovery) return true
+    this.meterProof=null
+    try {
+      this.recovery.save({issued,stoppedAt,hold,availableAt})
+      this.recoveryFailed=false
+      this.issued=issued
+      this.unpluggedAt=availableAt
+      this.hold=hold
+      return true
+    } catch {
+      // Keep a confirmed live transaction stoppable. Do not grant another
+      // session when the record cannot be safely written.
+      this.issued=null
+      this.recoveryFailed=this.hold=this.waitingBlocked=true
+      return false
+    }
+  }
+
+  conflict() {
+    if (!this.issued || (this.transaction && !this.transaction.recovered)) return
+    this.transaction=this.stopCheck=null
+    this.waitingBlocked=true
+    this.saveSession(null,this.plugStoppedAt,true)
+    this.finish('unknown','conflicting recovery evidence')
+  }
+
+  freshEvidence(timestamp) {
+    return timestamp>=this.bootWall && timestamp>=this.boundary && timestamp>=this.issued.t &&
+      timestamp<=this.now()+BOOT_SKEW_MS && this.now()-timestamp<EVIDENCE_AGE
+  }
+
+  meter(p) {
+    check(p.connectorId===1 && Array.isArray(p.meterValue))
+    if (p.transactionId==null) {
+      this.meterProof=null
+      return {}
+    }
+    if (!this.transaction) this.waitingBlocked=this.meterReference=true
+    if (!this.issued || (!this.needsRecovery && !this.transaction?.recovered)) return {}
+    // Historical samples, billing boundaries and empty reports are not
+    // evidence of a current session. A meter ID can only corroborate ours.
+    this.meterProof=null
+    if (p.transactionId!==this.issued.id) {
+      if (p.meterValue.some(row=>this.freshEvidence(when(row?.timestamp)))) this.conflict()
+      return {}
+    }
+    const fresh=p.meterValue.length && p.meterValue.every(row=>this.freshEvidence(when(row?.timestamp)) &&
+      Array.isArray(row.sampledValue) &&
+      row.sampledValue.length && row.sampledValue.every(sample=>
+        short(sample?.value,128) && sample.value.trim() && Number.isFinite(Number(sample.value)) &&
+        [undefined,'Trigger','Sample.Periodic','Sample.Clock'].includes(sample.context)))
+    if (fresh && this.needsRecovery) {
+      const timestamp=p.meterValue.reduce((oldest,row)=>Math.min(oldest,when(row.timestamp)),Infinity)
+      this.meterProof={at:this.clock(),timestamp}
+      this.reconcile()
+    }
+    return {}
+  }
+
+  reconcile() {
+    const status=this.last, meter=this.meterProof
+    if (!this.needsRecovery || this.stationFault || this.pending || !meter ||
+        !status?.timestamped || !activeStates.has(status.status) ||
+        ![meter,status].every(row=>this.clock()-row.at<EVIDENCE_AGE && this.freshEvidence(row.timestamp))) return
+    this.transaction={...this.issued,recovered:true}
+    this.blocked=this.meterReference=false
+    this.meterProof=null
+  }
+
   attach(send) {
     this.detach()
     this.send=send
@@ -190,6 +276,7 @@ class Station {
     if (this.pending) this.finish('unknown','disconnected')
     this.late=null
     this.stopCheck=null
+    this.meterProof=null
     this.send=null
     this.verified=false
     this.stationFault=false
@@ -223,11 +310,15 @@ class Station {
     return {
       status:this.stationFault ? 'Faulted' : status,
       on, inUse:usable ? status==='Charging' : null,
-      canStart:!!(usable && this.manual && !lock && !known && !this.unsupportedStart && !this.meterReference &&
+      canStart:!!(usable && this.manual && !lock && !known && !this.issued && !this.hold && this.bindingCurrent() &&
+        !this.unsupportedStart && !this.meterReference &&
         (status==='Preparing' || waiting || (status==='Finishing' && (row.afterStop || this.nativePlug)) ||
           (row.afterStop && this.nativePlug && status==='SuspendedEVSE'))),
-      canStop:!!(usable && this.manual && !lock && known && !this.transaction.unsupportedStop && !idle),
-      pending:this.pending?.type || null, uncertain:this.blocked
+      // Failed native reads must never grant Start. A known current session
+      // can still be stopped by the paired owner after a profile change.
+      canStop:!!(usable && this.manual && !this.pending && !this.blocked && known &&
+        (!this.changingMode || this.nativeReadFailed) && !this.transaction.unsupportedStop && !idle),
+      pending:this.pending?.type || null, uncertain:this.blocked || this.hold || (!!this.issued && !known)
     }
   }
 
@@ -319,7 +410,10 @@ class Station {
         // transaction changes. A conflicting transaction remains uncertain.
         if (type===4 && !p.observed && (action==='NotSupported' || action==='NotImplemented')) {
           if (p.type==='start') this.unsupportedStart=true
-          else if (this.transaction?.id===p.tx) this.transaction.unsupportedStop=true
+          else if (this.transaction?.id===p.tx) {
+            this.transaction.unsupportedStop=true
+            if (this.issued) this.saveSession({...this.issued,unsupportedStop:true},null)
+          }
           this.finish('unsupported',action)
         }
         else if (type===4) this.finish('unknown','CALLERROR '+(callErrors.has(action)?action:'other'))
@@ -349,6 +443,8 @@ class Station {
     if (action==='BootNotification') {
       if (this.transaction) this.waitingBlocked=true
       this.bootAt=this.clock()
+      this.bootWall=this.now()
+      this.meterProof=null
       const serial=payload.chargePointSerialNumber ?? payload.chargeBoxSerialNumber
       this.verified=short(this.serial,25) && serial===this.serial &&
         short(payload.chargePointVendor,20) && short(payload.chargePointModel,20) &&
@@ -375,6 +471,7 @@ class Station {
       } catch (e) {
         if (!(e instanceof TypeError)) throw e
         if (['StatusNotification','StartTransaction','StopTransaction'].includes(action)) {
+          this.meterProof=null
           this.initialStatus=false
           this.last=null
           this.late=null
@@ -397,7 +494,8 @@ class Station {
 
   allowed(tag) {
     const state=this.read()
-    if (!this.verified || !this.manual || this.stationFault || this.transaction ||
+    if (!this.verified || !this.manual || !this.bindingCurrent() || this.stationFault || this.transaction || this.issued ||
+        this.hold || this.meterReference ||
         badStates.has(state.status) || state.status==='Available') return false
     if (this.nativePlug && !this.blocked && !this.pending) {
       // Accept charger-originated sessions only. Never issue a remote start
@@ -422,15 +520,7 @@ class Station {
         return {idTagInfo:info(this.allowed(p.idTag))}
       case 'StartTransaction': return this.start(p)
       case 'StopTransaction': return this.stop(p)
-      case 'MeterValues':
-        check(p.connectorId===1 && Array.isArray(p.meterValue))
-        if (!this.transaction && p.transactionId!=null) {
-          this.waitingBlocked=true
-          this.meterReference=true
-        }
-        // Meter values can be historical. Never use them to refresh the cable,
-        // infer a transaction ID, or authorize a subsequent Home command.
-        return {}
+      case 'MeterValues': return this.meter(p)
       case 'DiagnosticsStatusNotification':
       case 'FirmwareStatusNotification':
       case 'SecurityEventNotification': return {}
@@ -451,6 +541,7 @@ class Station {
       this.stationTime=timestamp
       this.stationFault=status!=='Available'
       if (this.stationFault || prior) {
+        this.meterProof=null
         this.boundary=Math.max(this.boundary,timestamp)
         this.plugFloor=Math.max(this.plugFloor,this.boundary)
         this.initialStatus=false
@@ -460,6 +551,8 @@ class Station {
       return {}
     }
     if (this.stationFault || timestamp<this.lastEvent) return {}
+    if (!activeStates.has(status)) this.meterProof=null
+    if (status==='Preparing' || (status==='Finishing' && !this.transaction)) this.conflict()
     if (this.stopCheck && this.stopCheck.tx===this.transaction?.id &&
         activeStates.has(status) && timestamp>this.stopCheck.since) {
       this.blocked=false
@@ -468,15 +561,21 @@ class Station {
     if (status==='Preparing' && !this.transaction && (!this.last || this.last.status==='Available')) {
       this.boundary=timestamp
       if (!this.initialStatus) this.plugFloor=Math.max(this.plugFloor,timestamp)
-      if (this.plugStoppedAt!==null && this.read().status==='Available' &&
-          this.last.timestamp>this.plugStoppedAt && timestamp>this.last.timestamp) this.plugStoppedAt=null
+      // A wallbox can report Stop and unplug in the same second. A later
+      // Preparing is still required, even if the bridge restarted in between.
+      const unplugged=this.last?.status==='Available' ? this.last.timestamp : this.unpluggedAt
+      if (this.plugStoppedAt!==null && unplugged!=null && unplugged>=this.plugStoppedAt &&
+          timestamp>unplugged && this.saveSession(null,null)) {
+        this.plugStoppedAt=null
+        this.plugFloor=Math.max(this.plugFloor,timestamp)
+      }
     }
     this.initialStatus=false
     this.lastEvent=timestamp
     const afterStop=(status==='Finishing' || status==='SuspendedEVSE') && !!(this.justStopped || this.last?.afterStop)
     if (status==='Charging' || status==='SuspendedEV') this.waitingBlocked=true
     this.justStopped=false
-    this.last={at:this.clock(),timestamp,status,afterStop}
+    this.last={at:this.clock(),timestamp,status,afterStop,timestamped:p.timestamp!==undefined}
     if (badStates.has(status) || status==='Available') {
       this.boundary=timestamp
       this.plugFloor=Math.max(this.plugFloor,timestamp)
@@ -490,7 +589,11 @@ class Station {
       if (this.pending && (this.pending.type==='start' || !this.pending.observed)) this.finish('unknown','connector available')
       this.transaction=this.stopCheck=null
       this.blocked=false
+      const unplugged=this.plugStoppedAt!==null && timestamp>=this.plugStoppedAt
+      if (this.issued || this.hold || (unplugged && this.unpluggedAt===null))
+        this.saveSession(null,this.plugStoppedAt,false,unplugged?timestamp:null)
     }
+    this.reconcile()
     return {}
   }
 
@@ -508,10 +611,10 @@ class Station {
     const native=this.nativePlug && !this.pending && !this.blocked
     const current=native ? t>=this.plugFloor && this.now()-t<AUTH_WINDOW_MS &&
       t<=this.now()+BOOT_SKEW_MS : t>=this.boundary
+    const id=this.makeTransaction()
     const valid=this.allowed(p.idTag) && !this.transaction && current &&
       t<=this.now()+30000 && this.now()-t<MAX_AGE &&
-      (!this.pending || this.pending.tag===p.idTag)
-    const id=this.makeTransaction()
+      (!this.pending || this.pending.tag===p.idTag) && this.saveSession({id,t,unsupportedStop:false},null)
     const result={transactionId:id,idTagInfo:info(valid)}
     remember(this.transactions,key,result)
     if (valid) {
@@ -532,7 +635,8 @@ class Station {
     check(Number.isSafeInteger(p.transactionId) && Number.isSafeInteger(p.meterStop) && p.meterStop>=0)
     const t=when(p.timestamp)
     check(Number.isFinite(t))
-    if (p.transactionId!==this.transaction?.id || t<this.transaction.t || t>this.now()+30000) return {}
+    const known=this.transaction || this.issued
+    if (p.transactionId!==known?.id || t<known.t || t>this.now()+30000) return {}
     this.transaction=null
     this.boundary=this.lastEvent=Math.max(this.lastEvent,t)
     this.plugStoppedAt=this.lastEvent
@@ -540,6 +644,8 @@ class Station {
     this.late=this.stopCheck=null
     this.justStopped=true
     this.waitingBlocked=false
+    this.meterReference=false
+    this.saveSession(null,this.plugStoppedAt)
     this.blocked=false
     if (this.last?.status==='Finishing') this.last.afterStop=true
     if (activeStates.has(this.last?.status)) this.last=null

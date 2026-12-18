@@ -24,3 +24,12 @@ private/
 accessories/
 persist/
 coverage/
+live.json
+native-*.json
+session.json
+original-mode.json
+try-default-id.json
+enable-no-auth.json
+restore-no-auth.json
+default-id-used.json
+restore-no-auth-used.json

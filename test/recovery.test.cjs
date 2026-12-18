@@ -1,0 +1,283 @@
+'use strict'
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const {tmpdir}=require('node:os')
+const {join}=require('node:path')
+const root=process.env.TELTO_PACKAGE || join(__dirname,'..')
+const {Station}=require(join(root,'lib','station.js'))
+const {createRecovery}=require(join(root,'lib','recovery.js'))
+
+// These fixtures create only private disposable state. The OCPP peer is an
+// array of frames and the clock never controls a real device or scheduler.
+function fixture(t) {
+  const dir=fs.mkdtempSync(join(tmpdir(),'telto-recovery-'))
+  const path=join(dir,'session.json')
+  const serial='LAB-123', identity='TEST-ONLY'
+  const sent=[]
+  let seq=0, issued=400, ms=0, station
+  const now=()=>Date.parse('2026-12-18T01:00:00Z')+ms
+  const stamp=(offset=0)=>new Date(now()+offset).toISOString()
+  const tick=(n=1000)=>{ms+=n;station.tick()}
+  const call=(name,data)=>station.receive([2,String(++seq),name,data])[2]
+  const auth=()=>call('Authorize',{idTag:'SAMPLE-TAG'}).idTagInfo.status
+  const start=()=>call('StartTransaction',{connectorId:1,timestamp:stamp(),meterStart:12,idTag:'SAMPLE-TAG'})
+  const stop=(id=401)=>call('StopTransaction',{transactionId:id,timestamp:stamp(),meterStop:22})
+  const status=(name='Charging',options={})=>call('StatusNotification',{
+    connectorId:1,status:name,errorCode:'NoError',timestamp:stamp(),...options})
+  const sample=(offset=0)=>({timestamp:stamp(offset),sampledValue:[{value:'15',context:'Trigger'}]})
+  const meter=(transactionId=401,meterValue=[sample()])=>call('MeterValues',{connectorId:1,transactionId,meterValue})
+  const store=()=>createRecovery(dir,identity,serial)
+  function boot(id=serial) {
+    station.attach(f=>sent.push(f))
+    return call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',
+      chargePointSerialNumber:id}).status
+  }
+  function restart(overrides={}) {
+    station?.detach()
+    station=new Station({serial,manual:true,plugAndCharge:true,makeTag:()=>'HOME-TAG',
+      makeTransaction:()=>++issued,now,clock:()=>ms,recovery:store(),...overrides})
+    assert.equal(boot(),'Accepted')
+  }
+  function open() {
+    status('Preparing')
+    assert.deepEqual(start(),{transactionId:401,idTagInfo:{status:'Accepted'}})
+    status()
+    assert.equal(station.read().canStop,true)
+    tick()
+  }
+  t.after(()=>{station?.detach();fs.rmSync(dir,{recursive:true,force:true})})
+  restart()
+  return {dir,path,sent,store,stamp,tick,auth,start,stop,status,sample,meter,boot,restart,open,
+    get station(){return station}}
+}
+
+for (const restart of [false,true]) {
+  for (const state of ['Charging','SuspendedEV','SuspendedEVSE']) {
+    test((restart?'Restart':'Reconnect')+' needs both fresh proofs for '+state,async t=>{
+      const lab=fixture(t)
+      lab.open()
+      if (restart) lab.restart()
+      else lab.boot()
+      const {station,sent,status,meter,tick,stop}=lab
+      assert.equal(station.needsRecovery,true)
+      assert.equal(lab.auth(),'Invalid')
+      assert.equal(station.transaction,null)
+      tick()
+      if (restart) status(state)
+      else meter()
+      assert.equal(station.read().canStop,false)
+      await assert.rejects(station.write(false),/unconfirmed/)
+      if (restart) meter()
+      else status(state)
+      assert.equal(station.needsRecovery,false)
+      assert.equal(station.transaction.recovered,true)
+      assert.equal(station.read().canStop,true)
+      assert.equal(station.read().inUse,state==='Charging')
+      assert.deepEqual(sent,[])
+      const command=station.write(false)
+      assert.deepEqual(sent[0].slice(2),['RemoteStopTransaction',{transactionId:401}])
+      station.receive([3,sent[0][1],{status:'Accepted'}])
+      tick()
+      stop()
+      status('Finishing')
+      await command
+      assert.equal(sent.length,1)
+      assert.equal(lab.store().load().issued,null)
+    })
+  }
+}
+
+test('A meter reference alone cannot create an ID or grant native charging',async t=>{
+  const lab=fixture(t)
+  lab.status()
+  lab.meter()
+  assert.equal(lab.station.needsRecovery,false)
+  await assert.rejects(lab.station.write(false),/unconfirmed/)
+  assert.equal(lab.auth(),'Invalid')
+  assert.equal(lab.start().idTagInfo.status,'Invalid')
+  assert.deepEqual(lab.sent,[])
+})
+
+test('Old, mixed, empty, non-measurement and untimestamped reports cannot restore Stop',t=>{
+  const lab=fixture(t)
+  const {status,meter,sample,stamp,tick}=lab
+  lab.open()
+  lab.restart()
+  status()
+  for (const rows of [[],[{}],[sample(-1)],[sample(6000)],[sample(),sample(-1)],
+    [{timestamp:stamp(),sampledValue:[]}],
+    [{timestamp:stamp(),sampledValue:[{value:'0',context:'Transaction.End'}]}],
+    [{timestamp:stamp(),sampledValue:[{value:'n/a'}]}]]) {
+    meter(401,rows)
+    assert.equal(lab.station.read().canStop,false)
+  }
+  meter(null)
+  assert.equal(lab.station.read().canStop,false)
+  tick(31000)
+  meter()
+  assert.equal(lab.station.read().canStop,false)
+  status('Charging',{timestamp:undefined})
+  assert.equal(lab.station.read().canStop,false)
+  tick(31000)
+  status()
+  assert.equal(lab.station.read().canStop,false)
+  meter()
+  assert.equal(lab.station.read().canStop,true)
+})
+
+test('Stale candidates, a new boot, wrong serial and inspection mode cannot inherit authority',t=>{
+  const lab=fixture(t)
+  lab.open()
+  lab.restart()
+  lab.meter()
+  assert.equal(lab.boot('WRONG'),'Rejected')
+  assert.equal(lab.status(),'SecurityError')
+  assert.equal(lab.meter(),'SecurityError')
+  lab.boot()
+  lab.status()
+  assert.equal(lab.station.read().canStop,false)
+  lab.restart({manual:false})
+  lab.status()
+  lab.meter()
+  assert.equal(lab.station.transaction,null)
+  lab.tick(48*60*60*1000)
+  lab.restart()
+  lab.status()
+  lab.meter()
+  assert.equal(lab.station.needsRecovery,false)
+  assert.equal(lab.station.read().canStop,false)
+  assert.equal(lab.auth(),'Invalid')
+  assert.deepEqual(lab.sent,[])
+})
+
+for (const conflict of ['different meter','conflict after recovery','Finishing','Preparing','Available','Stop']) {
+  test(conflict+' prevents recovery of the old transaction, even across another restart',t=>{
+    const lab=fixture(t)
+    lab.open()
+    lab.restart()
+    if (conflict==='different meter') lab.meter(999)
+    else if (conflict==='conflict after recovery') {
+      lab.status()
+      lab.meter()
+      assert.equal(lab.station.read().canStop,true)
+      lab.meter(999)
+    } else if (conflict==='Stop') lab.stop()
+    else lab.status(conflict)
+    lab.tick()
+    lab.status()
+    lab.meter()
+    assert.equal(lab.station.read().canStop,false)
+    lab.restart()
+    lab.status()
+    lab.meter()
+    assert.equal(lab.station.read().canStop,false)
+    assert.equal(lab.auth(),'Invalid')
+    assert.deepEqual(lab.sent,[])
+  })
+}
+
+test('An interrupted Stop is never replayed and a refused Stop remains suppressed',async t=>{
+  const lab=fixture(t)
+  lab.open()
+  const interrupted=assert.rejects(lab.station.write(false),/unknown/)
+  lab.boot()
+  await interrupted
+  lab.status()
+  lab.meter()
+  assert.equal(lab.sent.length,1)
+  const declined=assert.rejects(lab.station.write(false),/unsupported/)
+  lab.station.receive([4,lab.sent[1][1],'NotSupported','',{}])
+  await declined
+  lab.restart()
+  lab.status()
+  lab.meter()
+  assert.equal(lab.station.read().canStop,false)
+  await assert.rejects(lab.station.write(false))
+  assert.equal(lab.sent.length,2)
+})
+
+test('A Stop survives a process restart, and equal-time unplug followed by a later replug clears it',t=>{
+  const lab=fixture(t)
+  lab.open()
+  lab.stop()
+  lab.restart()
+  assert.equal(lab.auth(),'Invalid')
+  lab.status('Preparing')
+  assert.equal(lab.start().idTagInfo.status,'Invalid')
+  lab.status('Available')
+  assert.equal(lab.auth(),'Invalid')
+  lab.tick()
+  lab.status('Preparing')
+  assert.equal(lab.auth(),'Accepted')
+  assert.equal(lab.start().idTagInfo.status,'Accepted')
+  assert.deepEqual(lab.sent,[])
+})
+
+test('An observed unplug survives a restart but never grants a native session by itself',t=>{
+  const lab=fixture(t)
+  lab.open()
+  lab.stop()
+  lab.status('Available')
+  lab.tick(180000)
+  lab.restart()
+  assert.equal(lab.auth(),'Invalid')
+  lab.status('Preparing')
+  assert.equal(lab.auth(),'Accepted')
+  assert.equal(lab.start().idTagInfo.status,'Accepted')
+  assert.deepEqual(lab.sent,[])
+})
+
+test('State is private, atomic, binding-specific and never stores a tag, password, identity or serial',t=>{
+  const lab=fixture(t)
+  lab.open()
+  assert.deepEqual(fs.readdirSync(lab.dir),['session.json'])
+  assert.equal(fs.statSync(lab.path).mode & 0o777,0o600)
+  const contents=fs.readFileSync(lab.path,'utf8')
+  assert.doesNotMatch(contents,/SAMPLE-TAG|HOME-TAG|LAB-123|TEST-ONLY|password/i)
+  assert.throws(()=>createRecovery(lab.dir,'TEST-ONLY','OTHER').load())
+  assert.throws(()=>createRecovery(lab.dir,'OTHER','LAB-123').load())
+  assert.throws(()=>new Station({serial:'OTHER',manual:true,recovery:lab.store()}))
+  fs.chmodSync(lab.path,0o644)
+  assert.throws(()=>lab.store().load())
+  fs.chmodSync(lab.path,0o600)
+  fs.writeFileSync(lab.path,contents.replace('"id":401','"id":999'))
+  assert.throws(()=>lab.restart())
+  fs.unlinkSync(lab.path)
+  fs.symlinkSync('unrelated',lab.path)
+  assert.throws(()=>lab.store().load())
+  assert.throws(()=>lab.store().save({issued:null,hold:false,stoppedAt:null}))
+  assert.equal(fs.readlinkSync(lab.path),'unrelated')
+})
+
+test('A failed state write cannot grant a session',t=>{
+  const lab=fixture(t)
+  lab.restart({recovery:{load:()=>null,save(){throw Error('storage unavailable')}}})
+  lab.status('Preparing')
+  assert.equal(lab.start().idTagInfo.status,'Invalid')
+  assert.equal(lab.auth(),'Invalid')
+  assert.equal(lab.station.recoveryFailed,true)
+  assert.equal(lab.station.read().canStart,false)
+  assert.equal(lab.station.read().canStop,false)
+  assert.deepEqual(lab.sent,[])
+})
+
+test('A revoked binding denies new starts immediately while retaining Stop for a known session',async t=>{
+  let fresh=true
+  const f=fixture(t)
+  f.restart({bindingCurrent:()=>fresh})
+  f.open()
+  fresh=false
+  assert.equal(f.station.read().canStop,true)
+  f.station.changingMode=true
+  f.station.nativeReadFailed=true
+  assert.equal(f.station.read().canStop,true)
+  f.stop()
+  f.tick();f.status('Available')
+  f.tick();f.status('Preparing')
+  f.station.changingMode=false
+  assert.equal(f.auth(),'Invalid')
+  assert.equal(f.station.read().canStart,false)
+  await assert.rejects(f.station.write(true))
+  assert.equal(f.sent.length,0)
+})

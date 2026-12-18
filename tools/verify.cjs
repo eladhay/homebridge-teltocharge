@@ -16,6 +16,11 @@ const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules
 const allow = [
   'package.json', 'config.schema.json', 'index.js', 'README.md', 'demo/TeltoCharge.html',
   'lib/server.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
+  'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js',
+  'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
+  'homebridge-ui/public/editor.js',
+  ...['welcome','bridge','security','phone','checks','access','home','mobile','dark']
+    .map(s=>'docs/images/setup-'+s+'.png'),
   'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md',
   'docs/images/preview.png','docs/images/charging.png'
 ]
@@ -26,6 +31,9 @@ const wsFiles = [
   'lib/stream.js', 'lib/subprotocol.js', 'lib/validation.js', 'lib/websocket-server.js',
   'lib/websocket.js'
 ].map(name=>'node_modules/ws/'+name)
+const uiFiles=['LICENSE','README.md','package.json','dist/ui.d.ts',
+  ...['index','server','ui.interface','ui.mock'].flatMap(s=>['d.ts','js','js.map'].map(ext=>'dist/'+s+'.'+ext)),
+  'dist/ui.js','dist/ui.js.map'].map(name=>'node_modules/@homebridge/plugin-ui-utils/'+name)
 
 function verify(tmp) {
   const env = {PATH:process.env.PATH, HOME:tmp, TMPDIR:tmp, HOMEBRIDGE_ROOT:host,
@@ -39,14 +47,19 @@ function verify(tmp) {
   assert.equal(manifest.name,'homebridge-teltocharge')
   assert.equal(manifest.private,true)
   assert.equal(manifest.version,lock.version)
-  assert.deepEqual(manifest.dependencies,{ws:locked.version})
-  assert.deepEqual(manifest.bundleDependencies,['ws'])
+  const ui=lock.packages['node_modules/@homebridge/plugin-ui-utils']
+  assert.deepEqual(manifest.dependencies,{ws:locked.version,'@homebridge/plugin-ui-utils':ui.version})
+  assert.deepEqual(manifest.bundleDependencies,['@homebridge/plugin-ui-utils','ws'])
+  assert.equal(ui.resolved,'https://registry.npmjs.org/@homebridge/plugin-ui-utils/-/plugin-ui-utils-'+ui.version+'.tgz')
+  assert.match(ui.integrity,/^sha512-[A-Za-z0-9+/]{86}==$/)
+  assert.equal(require('../node_modules/@homebridge/plugin-ui-utils/package.json').version,ui.version)
   assert.equal(locked.resolved,'https://registry.npmjs.org/ws/-/ws-'+locked.version+'.tgz')
   assert.match(locked.integrity,/^sha512-[A-Za-z0-9+/]{86}==$/)
   assert.equal(require('../node_modules/ws/package.json').version,locked.version)
   assert.equal(schema.pluginAlias,'TeltoCharge')
   assert.equal(schema.pluginType,'platform')
   assert.equal(schema.singular,true)
+  assert.equal(schema.customUi,true)
   assert.equal(schema.schema.properties.mode.default,'off')
   assert.equal(schema.schema.properties.bindAddress.default,'127.0.0.1')
   assert.equal(require(join(host,'package.json')).name,'homebridge')
@@ -58,7 +71,8 @@ function verify(tmp) {
   for (const name of ['test/platform.test.cjs','test/loopback.test.cjs']) {
     assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
   }
-  for (const file of ['index.js',...scripts('lib'),...scripts('test'),...scripts('tools')]) {
+  for (const file of ['index.js',...scripts('lib'),...scripts('test'),...scripts('tools'),
+    ...scripts('homebridge-ui'),...scripts('homebridge-ui/public')]) {
     node(['--check',file])
   }
   node(['tools/build-demo.cjs','--check'])
@@ -68,8 +82,8 @@ function verify(tmp) {
   const [pack] = JSON.parse(npm('pack',root,'--json'))
   assert.equal(pack.name,manifest.name)
   assert.equal(pack.version,manifest.version)
-  assert.deepEqual(pack.bundled,['ws'])
-  assert.deepEqual(pack.files.map(f=>f.path).sort(),[...allow,...wsFiles].sort())
+  assert.deepEqual(pack.bundled.sort(),manifest.bundleDependencies)
+  assert.deepEqual(pack.files.map(f=>f.path).sort(),[...allow,...wsFiles,...uiFiles].sort())
   const tarball = join(tmp,pack.filename)
   const integrity = 'sha512-'+createHash('sha512').update(readFileSync(tarball)).digest('base64')
   assert.equal(integrity,pack.integrity)
@@ -82,6 +96,8 @@ function verify(tmp) {
     assert.ok(readFileSync(file).equals(readFileSync(join(root,path))),path+' changed in package')
   }
   assert.equal(require.resolve('ws',{paths:[installed]}),join(installed,'node_modules/ws/index.js'))
+  assert.equal(require.resolve('@homebridge/plugin-ui-utils',{paths:[installed]}),
+    join(installed,'node_modules/@homebridge/plugin-ui-utils/dist/index.js'))
   console.log('Installed plugin tests via Homebridge PluginManager')
   node(['--test',...packedTests],{TELTO_PACKAGE:installed})
   console.log(JSON.stringify({verified:pack.id,files:pack.files.length,integrity,

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.1.0-preview.9
+
+- Adds a seven-step Homebridge Plugin Config wizard with a separate virtual car, secure local provisioning, a phone field guide, read-only diagnostics, access choices and Apple Home pairing instructions. Existing pairing identities are preserved.
+- Generates a public root and one-time hex password, supports replacement and one-step credential rollback for wizard-created profiles, and rejects stale or conflicting setup requests.
+- Brings back Stop after a reconnect or restart only when a fresh matching sample and active connector confirm a locally issued transaction. Keeps the cable guard across restarts and handles same-second Stop and unplug reports.
+- Holds early station requests during the initial permission read. Persists unconfirmed changes, requires human confirmation and fresh readback after a required reboot, and supports supervised restoration to mode 0.
+- Bundles the Homebridge UI utility. Targets Node 22.12+, 24 or 26 and Homebridge 2. This preview was tested in isolation. The physical pilot used preview.8.
+
 ## 0.1.0-preview.8
 
 - Requests a fresh connector report after the matching StopTransaction when the previous reading is no longer valid. The command still needs a real idle status to succeed. The follow-up request cannot issue another Stop.

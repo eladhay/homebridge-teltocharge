@@ -1,0 +1,237 @@
+'use strict'
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const {tmpdir}=require('node:os')
+const {join}=require('node:path')
+const {X509Certificate}=require('node:crypto')
+const root=process.env.TELTO_PACKAGE || join(__dirname,'..')
+const {createOnboarding}=require(join(root,'lib/onboarding'))
+const {createSetup}=require(join(root,'lib/setup'))
+const {bridgeFiles,digest}=require(join(root,'lib/commission'))
+const {readBinding}=require(join(root,'lib/server'))
+
+// The real editor callbacks and binding reader share only disposable storage.
+// All interface data and charger reports are synthetic. No listener is opened.
+const station={address:'192.168.31.14',port:9443,identity:'Lab-CP-1',serial:'SYNTHETIC_SERIAL'}
+const child={username:'02:10:AA:BB:CC:99',pin:'222-33-444'}
+const plugin={platform:'TeltoCharge',mode:'inspect',bindAddress:station.address,
+  port:station.port,name:'Sample Charger',_bridge:child}
+const ui={platform:'config',auth:'form'}
+const ready={listening:true,authenticated:true,identified:true,connector:'Available'}
+const grant={mode:'manual',allowHome:true}
+const native={nativeNoAuth:true,allowDefaultId:true,allowCableAccess:true}
+const inspectRequest={...station,backedUp:true}
+const fresh=s=>({revision:s.revision,hostRevision:s.hostRevision,confirm:true,unplugged:true})
+const denied=(code,fn)=>assert.throws(fn,e=>e.code===code && e.message===code)
+
+function fixture(t) {
+  const storage=fs.mkdtempSync(join(tmpdir(),'telto-onboarding-test-'))
+  t.after(()=>fs.rmSync(storage,{recursive:true,force:true}))
+  const host=join(storage,'config.json'),dir=join(storage,'teltocharge')
+  const writeHost=(...platforms)=>fs.writeFileSync(host,JSON.stringify({
+    bridge:{pin:'655-44-333'},platforms:[...platforms,{platform:'Other',token:'OTHER_PRIVATE_TOKEN'}]
+  }),{mode:0o600})
+  writeHost(ui,plugin)
+  const setup=createSetup(storage,{networkInterfaces:()=>({
+    lan:[{address:station.address,internal:false,netmask:'255.255.255.0'}]
+  })})
+  const api=createOnboarding(storage,host,setup)
+  const state=()=>api['/state']()
+  const call=(path,changes={})=>api[path]({...fresh(state()),...changes})
+  const start=()=>call('/provision',inspectRequest)
+  const file=name=>join(dir,name)
+  const read=name=>fs.readFileSync(file(name))
+  const binding=()=>JSON.parse(read('connection.json'))
+  const publish=changes=>bridgeFiles(dir,state().revision).publishStatus({...ready,...changes})
+  const writeLive=changes=>fs.writeFileSync(file('live.json'),JSON.stringify({
+    ...ready,revision:state().revision,at:Date.now(),...changes
+  }),{mode:0o600})
+  return {api,call,state,start,file,binding,publish,writeLive,writeHost,storage,host}
+}
+
+function checkPrivate(value,...extra) {
+  const response=JSON.stringify(value)
+  for (const secret of ['OTHER_PRIVATE_TOKEN','655-44-333',child.username,child.pin,station.serial,
+    'PRIVATE KEY','UNTRUSTED_TEXT','passwordHash','passwordHex','idTag','transactionId',...extra])
+    assert.ok(!response.includes(secret),'Sensitive field returned to the editor')
+}
+
+test('Onboarding requires a valid host, a single platform, UI login and current host revision',t=>{
+  const {api,writeHost,state,host,storage}=fixture(t)
+  const initial=state()
+  checkPrivate(initial)
+  assert.equal(initial.child,true)
+  assert.equal(initial.configured,false)
+  const approved=fresh(initial)
+  assert.equal(api['/validate'](approved),true)
+  for (const invalid of ['broken','{"platforms":{}}']) {
+    fs.writeFileSync(host,invalid)
+    denied('HOST',state)
+  }
+  const qualified={...plugin,platform:'homebridge-teltocharge.TeltoCharge'}
+  writeHost(ui,plugin,qualified)
+  denied('MULTIPLE',state)
+  for (const platform of ['config','homebridge-config-ui-x.config']) {
+    writeHost(ui,plugin,{platform,auth:'none'})
+    for (const action of Object.values(api))
+      denied('LOGIN',()=>action({...approved,...inspectRequest,auth:true}))
+  }
+  writeHost(ui,qualified)
+  assert.equal(state().hostMode,'inspect')
+  assert.notEqual(state().hostRevision,approved.hostRevision)
+  for (const action of Object.values(api).filter(fn=>fn!==api['/state']))
+    denied('STALE',()=>action({...approved,...inspectRequest}))
+  assert.deepEqual(fs.readdirSync(storage),['config.json'])
+})
+
+test('Provision gives the password once, preserves host settings and keeps the initial grant at inspection',t=>{
+  const {api,call,state,host,binding,storage,writeHost,publish}=fixture(t)
+  const before=fs.readFileSync(host)
+  const initial=fresh(state())
+  for (const change of [{confirm:false},{unplugged:0},{backedUp:'yes'}])
+    denied('CONSENT',()=>call('/provision',{...inspectRequest,...change}))
+  const result=call('/provision',{...inspectRequest,...grant,...native,allowedTags:['UNTRUSTED_TEXT']})
+  assert.deepEqual(Object.keys(result).sort(),['passwordHex','state'])
+  assert.match(result.passwordHex,/^[a-f0-9]{40}$/)
+  const hash=digest(Buffer.from(result.passwordHex,'hex'))
+  assert.equal(binding().passwordHash,hash)
+  assert.equal(binding().mode,'inspect')
+  assert.deepEqual(binding().allowedTags,[])
+  assert.equal(result.state.nativeNoAuth,false)
+  assert.equal(result.state.aligned,true)
+  assert.deepEqual(result.state,state())
+  const ca=call('/root')
+  assert.equal(new X509Certificate(ca).fingerprint256,state().rootFingerprint)
+  checkPrivate([result.state,ca],hash,result.passwordHex)
+  denied('STALE',()=>api['/root'](initial))
+  denied('STALE',()=>api['/validate'](initial))
+  assert.deepEqual(fs.readFileSync(host),before)
+  writeHost(ui,{...plugin,mode:'manual',nativeNoAuth:true,allowDefaultId:true})
+  assert.equal(state().mode,'inspect')
+  assert.equal(state().aligned,false)
+  assert.throws(()=>readBinding(storage,{...plugin,mode:'manual'}))
+  assert.equal(readBinding(storage,plugin).manual,false)
+  publish({})
+  denied('VERIFY',()=>call('/configure',grant))
+  writeHost(ui,plugin)
+  const corrected=call('/correct',{identity:'Lab-CP-2',serial:'CORRECTED_PRIVATE_SERIAL'})
+  assert.equal(corrected.identity,'Lab-CP-2')
+  assert.equal(corrected.live,null)
+  assert.equal(call('/root'),ca)
+  assert.equal(binding().passwordHash,hash)
+  checkPrivate(corrected,'CORRECTED_PRIVATE_SERIAL',hash,result.passwordHex)
+  denied('STALE',()=>api['/configure']({...fresh(result.state),...grant}))
+})
+
+test('Manual control needs an aligned child, fresh authenticated identity and a safe connector',t=>{
+  const {call,start,state,publish,writeHost,writeLive,binding,storage}=fixture(t)
+  const first=start()
+  const initial=state()
+  denied('VERIFY',()=>call('/configure',{...grant,live:ready,child:true,aligned:true}))
+  publish({})
+  for (const changes of [{_bridge:undefined},{_bridge:{username:'invalid'}},
+    {bindAddress:'192.168.31.15'},{port:9444},{mode:'demo'}]) {
+    writeHost(ui,{...plugin,...changes})
+    assert.ok(!state().child || !state().aligned)
+    denied('VERIFY',()=>call('/configure',grant))
+  }
+  writeHost(ui,plugin)
+  for (const changes of [{at:Date.now()-30000},{at:Date.now()+60000},{revision:'unrelated'}]) {
+    writeLive(changes)
+    assert.equal(state().live,null)
+    denied('VERIFY',()=>call('/configure',grant))
+  }
+  for (const changes of [{listening:false},{authenticated:false},{identified:false}]) {
+    publish(changes)
+    denied('VERIFY',()=>call('/configure',grant))
+  }
+  for (const changes of [{connector:'Preparing'},{connector:'Charging'},{connector:'Faulted'},
+    {session:true},{pending:true},{uncertain:true}]) {
+    publish(changes)
+    denied('NEED_AVAILABLE',()=>call('/configure',grant))
+    denied('NEED_AVAILABLE',()=>call('/rotate',{backedUp:true}))
+  }
+  writeLive({idTag:'UNTRUSTED_TEXT',transactionId:12345,error:'UNTRUSTED_TEXT',
+    native:{value:'UNTRUSTED_TEXT',serial:station.serial}})
+  checkPrivate(state(),first.passwordHex,binding().passwordHash)
+  denied('VERIFY',()=>call('/configure',{...grant,allowHome:1}))
+  denied('CONSENT',()=>call('/configure',{...grant,allowWaitingStart:true}))
+  denied('CONSENT',()=>call('/configure',{...grant,nativeNoAuth:true}))
+  assert.equal(state().revision,initial.revision)
+  const staged=call('/configure',grant)
+  assert.equal(staged.mode,'manual')
+  assert.equal(staged.hostMode,'inspect')
+  assert.equal(staged.aligned,false)
+  assert.equal(staged.live,null)
+  assert.equal(staged.queued,null)
+  assert.equal(staged.nativeNoAuth,false)
+  assert.throws(()=>readBinding(storage,plugin))
+  const manual={...plugin,mode:'manual'}
+  writeHost(ui,manual)
+  assert.equal(readBinding(storage,manual).manual,true)
+  denied('VERIFY',()=>call('/configure',{...grant,...native}))
+  publish({})
+  const next=call('/configure',{...grant,...native})
+  assert.equal(next.nativeNoAuth,true)
+  assert.equal(next.queued,null)
+  assert.equal(next.live,null)
+})
+
+test('Native permissions never issue a charger change without a separate, verified request',t=>{
+  const {start,call,state,publish,writeHost,file,storage}=fixture(t)
+  start()
+  publish({})
+  const configured=call('/configure',{...grant,...native})
+  assert.equal(configured.queued,null)
+  assert.ok(!fs.existsSync(file('native-request.json')))
+  const request={from:'1',to:'2',allowCableAccess:true}
+  denied('VERIFY',()=>call('/request',request))
+  const manual={...plugin,mode:'manual'}
+  writeHost(ui,manual)
+  denied('NEED_AVAILABLE',()=>call('/request',request))
+  publish({native:{value:'1',verified:true,readOnly:false,state:'verified'}})
+  for (const changes of [{_bridge:undefined},{bindAddress:'192.168.31.17'},{port:9445}]) {
+    writeHost(ui,{...manual,...changes})
+    denied('VERIFY',()=>call('/request',request))
+  }
+  writeHost(ui,manual)
+  denied('VERIFY',()=>call('/request',{...request,unplugged:false}))
+  denied('CHECK_MODE',()=>call('/request',{...request,allowCableAccess:false}))
+  denied('CHECK_MODE',()=>call('/request',{...request,from:'0'}))
+  const saved=call('/request',request)
+  assert.deepEqual(saved.queued,{to:'2',expired:false})
+  assert.equal(saved.blocked,true)
+  checkPrivate(saved)
+  assert.equal(readBinding(storage,manual).nextNativeMode('1'),'2')
+  denied('PENDING',()=>call('/rotate',{backedUp:true}))
+  denied('CHECK_MODE',()=>call('/request',request))
+  const after=call('/cancel')
+  assert.equal(after.queued,null)
+  assert.equal(state().blocked,false)
+  assert.equal(readBinding(storage,manual).nextNativeMode('1'),null)
+})
+
+test('Credential rollback requires current revisions and restores the original private connection',t=>{
+  const {api,start,call,state,binding,publish}=fixture(t)
+  const first=start()
+  const oldCA=call('/root')
+  const before=binding()
+  denied('CONSENT',()=>call('/rotate'))
+  const replacement=call('/rotate',{backedUp:true})
+  assert.notEqual(replacement.passwordHex,first.passwordHex)
+  assert.notEqual(call('/root'),oldCA)
+  assert.equal(replacement.state.canRollback,true)
+  denied('STALE',()=>api['/rollback'](fresh(first.state)))
+  denied('CONSENT',()=>call('/rollback',{unplugged:false}))
+  publish({session:true})
+  denied('NEED_AVAILABLE',()=>call('/rollback'))
+  publish({})
+  const restored=call('/rollback')
+  assert.equal(call('/root'),oldCA)
+  assert.equal(binding().passwordHash,before.passwordHash)
+  assert.equal(restored.canRollback,false)
+  assert.equal(state().live,null)
+  checkPrivate(restored,first.passwordHex,replacement.passwordHex,before.passwordHash)
+  denied('STALE',()=>api['/validate'](fresh(replacement.state)))
+})

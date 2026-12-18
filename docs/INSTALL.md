@@ -1,13 +1,37 @@
-# Mac mini setup and recovery
+# Installation and recovery
 
-The first target is a Mac mini running Homebridge 2.5.1. The charger initiates the connection to the Mac. A Wi-Fi connection to an access point alone does not establish that the charger can reach the Mac or trust its certificate. Bluetooth on another host does not participate in this design.
+Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the normal setup. This guide covers host preparation, existing installations, connection problems and recovery. The current target is one Teltonika EVC121 on Homebridge. Keep the vehicle unplugged until inspection is complete.
 
-## Start without a charger
+## Install the private preview
 
-1. Try the [standalone demo](../demo/TeltoCharge.html). No Homebridge installation is required.
-2. For a developer check, follow [Development](../DEVELOPMENT.md). Run `npm run check`. It exercises Homebridge discovery and accessory handlers in a temporary environment. It uses no live config or pairing.
-3. For a separate Homebridge lab instance, package the checked source with `npm pack --offline --ignore-scripts`. Install that tarball into the **lab instance’s** plugin directory using its local package manager. For example, in an isolated lab project run `npm install --offline --ignore-scripts --no-save /path/to/homebridge-teltocharge-0.1.0-preview.8.tgz`. The tarball includes its WebSocket dependency.
-4. Add the following platform entry to the lab instance's `platforms` array. Use a separate bridge identity for lab tests. Start that instance. The demo outlet starts ready and reacts to both switch directions. The browser demo is independent and lets you select more sample states.
+### Prepare a backup
+
+1. Verify the Homebridge and Node versions, the plugin installation directory and the account running both the UI and the bridge. The wizard needs shared access to Homebridge storage as the same user. Check that `openssl version` works on that account’s service PATH. The first test host used Homebridge 2.5.1, Homebridge UI 5.30.2 and LibreSSL 3.3.6. The package supports Node 22.12+, 24 and 26 on those major lines.
+2. Save a Homebridge backup using the UI and verify that it is readable and restorable. Keep an independent private copy of the existing plugin version and the whole `teltocharge` directory, if present. Confirm that the backup includes the child bridge settings and pairing data. Never upload a production backup with a bug report.
+3. Record the original charger settings on the owner's device. Include the OCPP server, security profile, root certificate, authorization mode, plug-in behavior and existing limits. A station already controlled by another operator needs a plan to restore that service. Do not overwrite it as an experiment.
+4. Check local reachability. The charger initiates an encrypted connection to a stable private IPv4 address on the same subnet. Bluetooth is used by the phone app. Avoid interface wildcards, guest isolation, internet exposure and forwarding. Use an authenticated Homebridge UI over HTTPS or locally on the bridge. Do not enter setup secrets over untrusted HTTP.
+
+### Get the package
+
+Use a reviewed private tarball from the project owner. To build it yourself from a private checkout, follow [Development](../DEVELOPMENT.md) to prepare the locked dependencies and Homebridge libraries, then run the following in the repository.
+
+```sh
+npm run check
+npm pack --offline --ignore-scripts
+```
+
+The result is `homebridge-teltocharge-0.1.0-preview.9.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+
+### Check the package on an isolated host
+
+The following creates a disposable plugin directory. Run it on a development host with Homebridge installed.
+
+```sh
+lab="$(mktemp -d)"
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.9.tgz
+```
+
+To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
 
 ```json
 {
@@ -17,88 +41,85 @@ The first target is a Mac mini running Homebridge 2.5.1. The charger initiates t
 }
 ```
 
-The built-in Homebridge configuration form reads [config.schema.json](../config.schema.json). The real station uses a different accessory identity from the demo. Changing a mode takes effect on bridge startup. A cached disabled accessory may remain visible but will reject reads and writes. Avoid linking this preview to any unattended automation.
+A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --strict-plugin-resolution` once that isolated configuration exists. A CLI-only process lacks the graphical setup wizard. Use the offline HTML example if you do not need a Homebridge lab.
 
-For an existing isolated Homebridge 2.5.1 lab, the following arguments select its storage and restrict plugin discovery. Substitute the lab’s actual directories. Keep them separate from production and give the lab its own bridge identity and unused HomeKit port.
+### Install on a managed Mac
+
+Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-homebridge -U /path/to/lab-storage -P /path/to/lab-project/node_modules --strict-plugin-resolution
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.9.tgz
+npm list --global --depth=0 homebridge-teltocharge
 ```
 
-## Before a supervised network test
+For a custom plugin path use its supported local package manager and the same tarball. Do not install duplicate copies. If the UI needs a restart for discovery, plan for that interruption. The plugin initially has no listener. Open **Plugins → TeltoCharge → Plugin Config**. Use **Start setup**, then follow [Bridge and Security](../README.md#2--choose-the-network-and-station). The child bridge and pairing remain under Homebridge’s control. The wizard never restarts a service.
 
-**Keep the cable disconnected from the car.** Connecting to this plugin makes it the station’s management server. Even inspection can interfere with automatic plug-in charging. Plan a short, attended test away from any scheduled charge. Keep the original app, local access and a rollback available.
+**Existing installation.** Upgrade only when idle with a backup. Keep the platform, serial and child bridge identity unchanged. Restart the child when the new version is installed. Existing profiles use their current key, certificate and password hash. The editor opens Checks and never silently reissues credentials. If you have an external issuer or use a DNS name, retain the original trusted URL and root. Automatic replacement is limited to wizard-created profiles. There is no recoverable transaction record for a session started before this version was installed.
 
-- Verify the owner’s approval, the installed Homebridge and Node versions, a restorable Homebridge backup and an isolated child bridge. Preserve existing bridges and pairing identities. Do not install into a working server just to try the browser demo.
-- Record original authorization, OCPP, current, load management and schedule settings locally. Check how the car normally behaves on plug-in. Leave vehicle scheduling and all electrical limits alone.
-- Choose a stable address on one trusted private interface of the Mac. Confirm local routing from the charger network. Use a certificate with the matching host name or IP in its subject alternative names. Confirm the wallbox trusts the issuer and supports TLS with Basic authentication. Never forward this port or disable certificate validation.
-- Establish how the station represents its OCPP password. The plugin checks the SHA-256 digest of the actual decoded Basic password bytes. Use a separate high-entropy random secret of 16 to 64 bytes within the charger’s supported range. Some clients treat a displayed string as hex. Verify the format before provisioning. Do not use a personal password.
+## How saving works
 
-### Local binding
+| Action | Effect |
+| --- | --- |
+| Try the demo | Uses sample states in the editor. Staging the optional demo outlet requires a separate save. |
+| Create credentials | Writes the local inspection profile immediately. The password is returned once. Store it before closing or waiting five minutes. |
+| Stage settings | Offers the profile’s address, port, mode and accessory name to Homebridge. The host Save button commits that separate change. |
+| Apply and stage settings | Applies the private access policy immediately, then stages matching Homebridge settings. A mismatched revision prevents the old listener from approving new starts. Restart the child after saving, even if the visible mode is unchanged. |
+| Set a wallbox mode | Queues one owner-approved request immediately, with a five-minute lifetime. Closing or cancelling the modal does not cancel it. Use Cancel queued request while it is still unclaimed. |
+| Stage Off | Save and restart the child to close the listener. This does not stop a car, restore device settings or delete credentials. |
 
-The files belong to the Homebridge service account under `<Homebridge storage>/teltocharge/`. The directory must be private (`0700`). Each file must be a regular file owned by that account with mode `0600`. Include the TLS server certificate chain in `cert.pem`, the corresponding private key in `key.pem` and the binding in `connection.json`. Keep all three files out of Git, screenshots and ordinary plugin settings.
+If a tab goes stale, close it and reopen Plugin Config. When a private change succeeded but Homebridge Save was cancelled, the profile remains on disk. Review **Checks**, stage the matching settings again and save. Reactivating a manual profile requires reviewing the existing access. To start again in inspection, withdraw the manual permissions in Access after reviewing any persistent device changes. Leave an existing paired child in place.
 
-Use a dedicated child bridge with its own pairing identity. The first addition requires one restart of the parent. Pair the new bridge from the Homebridge UI child bridge settings. Live Start and Stop require an authenticated HomeKit connection. The listener accepts peers on the selected IPv4 subnet. A different routed network will not connect.
+## Diagnose a connection
 
-For a TeltoCharge Level 2 field labeled **Password[hex-string]**, provision 20 random bytes represented as 40 hexadecimal characters. Store the SHA-256 digest of the decoded bytes in the private binding. Select the matching public root in the Teltonika app. Keep its private key off the phone. A supervised connection has validated this format on EVC121 firmware 1.16.6.
+**Checks** polls a sanitized local report every five seconds. A report older than 15 seconds is discarded. The charger must also provide fresh connector information. A WebSocket ping, accepted command or heartbeat cannot refresh an old connector reading.
 
-The optional local `allowWaitingStart` field defaults to false. With manual mode and no allowed tags, true permits a single user-requested Start from a fresh `SuspendedEVSE` report after a 12-second startup observation period. A pause does not prove the connector is free. The station may decline. A meter report with a transaction ID, an observed active session or a previous attempt blocks this waiting request until a verified stop or unplug. A meter report never supplies a Stop ID. No command is sent automatically. Never use the control to test whether an existing session is active. Make sure immediate charging is acceptable before tapping.
+| Observation | What to check |
+| --- | --- |
+| Plugin Config is missing or blank | Check the installed preview version, Homebridge UI support, authentication and whether the package includes the custom UI files. The fallback schema exposes only four settings. It cannot issue credentials. |
+| No private IPv4 address | Verify the physical connection on the server. Choose a stable LAN address on the charger subnet. A loopback address works only for tests. |
+| No recent report | Compare child mode, address and port against the private profile. Save and start the child. Check permissions, certificate dates, OpenSSL availability and the child log. |
+| Listener unavailable | Check whether the selected address still belongs to the server or another service is using the port. Restore the original address when possible. Do not bypass certificate checks. |
+| URL invalid or disconnected | Check the base URL, final slash, explicit port and separate case-sensitive charger identity. Allow the app to refresh before retrying. Ensure the charger can reach the selected IP. |
+| TLS failure | Check Level 2, the selected public root, server IP covered by the certificate, expiry and device time. The public root belongs in Teltonika’s certificate list. The wizard never asks you to trust it system-wide on the phone. |
+| Password too short or sign-in failed | Enter all 40 hex characters without spaces. This is the OCPP password, separate from your Wi-Fi login. Replace credentials if lost. |
+| Identity rejected | Check Device Info for the model and serial. A new wizard profile in inspection can use **Bridge → Correct identity or serial number** before control has been enabled. Recheck the child after a restart. |
+| Requires authorisation or NFC prompt | Inspect intentionally denies authorization. Check the private permissions, current device mode and the readback in Access. Keep the original method available until card-free operation has been tested. |
+| Home shows No Response | Check the vehicle before tapping again. The plugin refuses ambiguous commands. Unsupported Start can briefly show an error while readings remain fresh. Use Checks to distinguish rejection from disconnection. |
+| On but no power | Check the car's timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
+| Setup is busy | Close other editors and wait. If interrupted mid-operation, preserve the existing files and have the host administrator inspect the setup lock and backup before continuing. |
 
-This example is deliberately incomplete. The loopback address is for local tests only. The password hash and station identifiers must be supplied privately. The server never needs an XPENG login.
+## Recover a session
 
-```json
-{
-  "mode": "inspect",
-  "bindAddress": "127.0.0.1",
-  "port": 9443,
-  "identity": "SAMPLE-OCPP",
-  "serial": "SAMPLE-121",
-  "passwordHash": "<64 lowercase hexadecimal characters>",
-  "allowedTags": []
-}
-```
+After a disconnect the plugin discards live authority. The local recovery record is only a candidate. It must contain a transaction issued by this plugin for this station less than 48 hours ago. After authenticated identification, the plugin requires a timestamped active connector status and a current matching meter sample, both from the new connection and less than 30 seconds old. An old meter reading, unknown identifier or fresh charging status alone cannot grant Stop. Conflicts block further starts until an unambiguous cable boundary.
 
-In Plugin Config set **Connection**, **Bridge IPv4 address** and **Secure OCPP port** to match the private file. Use the chosen private address on the Mac for a physical pilot. The plugin refuses wildcard addresses, mismatched settings, missing files and insufficiently private permissions. Only the controlled test harness uses a throwaway certificate.
+If recovery succeeds, **Checks** reports Stop available. Only a new authenticated Home action can send it. If evidence is missing, use the car's own controls and verify the result independently. Home may retain a stale tile. A Home write waits up to 6.5 seconds. An accepted Start may still produce a matching transaction within 30 seconds on that connection. No automatic command retry is issued.
 
-### First supervised check
+A confirmed Stop suppresses a new unsolicited session on the same cable. The guard survives a bridge restart. A fresh Available followed by a later Preparing can establish a new plug-in, including when Stop and Available share a timestamp. Verify physical plug-in behavior and the car’s timer before relying on overnight charging.
 
-1. Use `inspect` with the car unplugged. Start the isolated child bridge only after approval. Keep the station disconnected until the secure listener is ready. Nothing in the plugin enables OCPP on the charger.
-2. The tested server base URL is `wss://<trusted-host>:<port>/ocpp/`. The charger must append the case-sensitive identity, use it as the Basic username, and negotiate `ocpp1.6`. The plugin expects one authenticated connection and a matching BootNotification. Verify this behavior separately on other firmware.
-3. Confirm the identity check and look for `Inspection · connector 1 · Available` in the isolated bridge log. Compare it with the official app and the disconnected cable. Home shows Off in both Available and Preparing. Its switch alone cannot confirm the cable state. Generic model strings, a missing or mismatched serial, and unrecognized vendor names prevent verification. If the format differs, stop and review a sanitized example.
-4. Restore the original OCPP setting before connecting a vehicle. Confirm the prior app behavior. If anything is unclear, leave the bridge in `off`.
+## Recover a mode change
 
-### Physical controls require a separate test
+The firmware key is `PlugAndChargeNoAuth`. Mode 0 uses authorization. Mode 1 allows charging without authorization. Mode 2 uses [Teltonika's Default ID](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7). The device setting can persist and [can affect charging after a power failure](https://wiki.teltonika-energy.com/images/1/13/Release_note_FW_1.11.6.pdf#page=4). This differs from Level 2 network security.
 
-Manual control needs `manual` in both places. The enabled setting allows Home users and automations to operate a real charger. An empty authorization list permits only a fresh, explicit Home request. An existing plug-and-charge mode may require a verified local tag. Adding an allowed tag can authorize charging without a Home request. Without a separate one-use local permit this plugin never changes the native setting. Do not assume the original behavior survives enabling OCPP. See [Teltonika’s discussion of plug-in authorization](https://community.teltonika.lt/t/no-plug-and-chagre-function-with-ocpp-problems-with-authorisation-in-remote-connection/12555).
+- Keep the vehicle unplugged. A persistent write requires current manual permission, card-free opt-in, a verified writable key, fresh Available, no session, an explicit adjacent transition and a one-use request. A transition from 0 to 2 needs two separate approvals and a fresh connection between changes. A disconnected, pending or uncertain charger is unsuitable.
+- After a change, open **Checks → Access**. Verify the returned mode. If a request expired or remained pending, cancel only the unconsumed request. Do not delete private guard files or force a repeat by restarting.
+- A `RebootRequired` or ambiguous write remains blocked even if the stored value already looks correct. Verify the result using the manufacturer’s procedure. If a physical reboot is required, follow the manufacturer's instructions while unplugged. The wizard sends no reset. Once you can confirm the actual charger reboot and observed mode, return to Access and select **Confirm reboot and mode**. Reconnect the child within five minutes for a fresh matching read. The bridge cannot independently prove the physical reboot.
+- Use the reverse path to restore the previously recorded value. From 2 return to 1, verify, reconnect and return to 0 if that was the original setting. Stop at the original value. If a read fails, the key is read-only or the observed state differs, use the authorized vendor management method. Do not assume that disabling OCPP restores the prior setting.
 
-Check a supervised start, car-side wait, charge, stop and restart without unplugging. Compare Home with the car and charger after each step, including power readings. Verify that charging does not begin early when the car is waiting. Test what happens if the bridge is unavailable before relying on an overnight session. Verify the expected current limit independently. Schedule and electrical settings are outside this plugin.
+The wizard never opens the cable to all users by default. Outside of card-free mode, an empty local tag list requires a matching explicit paired Start. An approved tag can also authorize a local session. Native card-free operation requires an empty local list and may accept a station-originated session without a Home tap or tag match. Anyone reaching the cable may charge. Enabling the optional waiting control allows one explicit request after 12 seconds of observing SuspendedEVSE, provided the plugin has no contrary session evidence. Neither option schedules a Start.
 
-Home requests wait up to 6.5 seconds. If the station already accepted a start, the original tag can still match one delayed transaction for up to 30 seconds from the tap on that connection. A timeout is uncertain. Check the vehicle before taking another action. Home can retain a stale tile after a disconnect. The plugin forgets the transaction ID and cannot safely stop a session it did not observe. Use the vehicle or wallbox controls.
+## Credentials and private storage
 
-## Roll back
+The wizard creates a dedicated public root and a 365-day server certificate with the chosen IP in its subject alternative name. It generates a 20-byte random password. The station receives its 40-character hex representation. The bridge compares the SHA-256 digest of the **decoded bytes**. Never store the original password in ordinary plugin settings.
 
-First confirm the actual charging state independently and finish any needed stop using the manufacturer’s controls. Unplug once safe. Restore the wallbox’s previous OCPP and authorization settings in the original app before withdrawing the server. Verify the restored settings and ordinary behavior. Return the plugin to `off` in the isolated bridge and restart only that bridge with approval. Preserve prior pairings and the rollback backup until the original workflow has been checked.
+- The Homebridge account owns the storage root. It must not be writable by group or other users. Its `teltocharge` directory uses `0700` and regular private files use `0600`. Avoid symlinks and shared files.
+- `connection.json` binds the station, digest, network, mode and permissions. Certificate sets use `key.pem`, `cert.pem`, `root.pem` or numbered variants after replacement. Session state, diagnostics and one-use consent records live in the same private directory.
+- **Security → Replace or renew credentials** creates a new root and password. Store both, restart the child, import the new public root, update the password on the phone and confirm Checks. Retain the previous password and root until the new set works. **Restore previous set** reselects the last saved credentials. Restart the child and select the prior root and password in the app. The plugin cannot show an old password.
+- If the network address must change permanently, plan a new certificate and matching profile with the host administrator. Changing the address in ordinary Homebridge settings alone will not move the listener. Preserve the old private directory and original settings until the replacement works.
 
-## Native plug and charge
+## Roll back or remove
 
-The station can grant access to anyone with physical use of the cable. This can allow immediate power draw and recovery after a power cut. [Teltonika documents mode 1 as no authorization](https://wiki.teltonika-energy.com/images/1/13/Release_note_FW_1.11.6.pdf#page=4). The vehicle still controls its own schedule. Obtain approval for this charger-wide change and verify a fallback first.
-
-Use manual mode with empty allowedTags. In the private connection file set nativeNoAuth to true to check PlugAndChargeNoAuth after authenticated boot. An existing value of 1 enables charger-originated sessions. The flag alone does not write to the charger.
-
-To commission a verified writable value of 0, a host administrator can place a single-use enable-no-auth.json file beside the binding. It requires the same ownership and permissions as the binding. Its exact fields are key (PlugAndChargeNoAuth), from (string 0), to (string 1), identity and serial matching the binding, and created (Unix milliseconds). It expires in five minutes. When the connector is fresh and available or preparing, the server consumes the permit as native-permit-used.json before sending one ChangeConfiguration. It checks the value again. No reset or automatic write retry is issued. A reboot-required result needs separate assessment. Check the actual charger before assuming a session is active.
-
-The station initiates plug-in transactions. The server never sends an automatic Start. A locally confirmed stop suppresses another unsolicited session on the same cable until an observed unplug and replug, or explicit Home start. This latch is in memory. Test restart behavior separately. Turning off the plugin cannot reverse a device setting. For rollback, return OCPP to its original off state and restore the recorded original key using an authorized charger management tool if reverting the persistent setting is needed.
-
-An EVC121 on 1.16.6 with the cable already connected during the switch to mode 1 reported Finishing. The station answered a paired Start request with `CALLERROR NotSupported` before any authorization exchange. It reported no new session. [Teltonika’s restart fix](https://community.teltonika.lt/t/re-starting-charging-via-ocpp-fails/13750/4) addresses a different sequence after a confirmed stop. The cause of the commissioning refusal is still open.
-
-If that happens, check the vehicle and station before relying on a scheduled charge. Avoid repeated taps. At the next ordinary unplug, check for Available. When ready for immediate power, connect the car and watch for a confirmed transaction before pressing any control. Confirm power independently. Test Stop and restart only in a supervised window when a missed charge is acceptable.
-
-### Supervised Default ID trial
-
-Teltonika [also documents a default ID without an NFC card](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7). Mode 2 can persist and resume after a power failure. It may require a working backend. Enabling it does not guarantee remote session control. Confirm access, immediate charging and rollback with the owner first.
-
-**Tested setup** · A single EVC121 on firmware 1.16.6 used OCPP security Level 2 for the connection and `PlugAndChargeNoAuth` value `2` for card-free operation. These are independent settings. Leave the app’s connection credentials intact. The second setting is a firmware configuration key. Use the private binding only on the approved station. If it already reports value 2, no configuration write is necessary.
-
-In the supervised test the cable stayed connected. With the vehicle timer disabled, a paired Start produced an automatic authorization, a confirmed transaction and a Charging report. Stop produced a matching transaction end and Finishing. The owner verified power started and stopped in the vehicle app. Before relying on a timed charge, check that the vehicle is waiting for its scheduled time and that the outlet has an open session. A manual Off ends the session.
-
-With native mode already enabled, the optional private binding flag `allowDefaultId` permits handling mode 2 when verified by readback. The flag alone cannot switch modes. To test once from mode 1, an administrator can stage `try-default-id.json` using the same private format described above, from string 1 to string 2. A separately authorized `restore-no-auth.json` goes from string 2 to string 1 and requires the original trial record. Stage just one request at a time before connecting the idle station. Commissioning allows Available or Preparing. A trial or restore also allows Finishing without a known transaction. A new boot checks the value. A consumed marker prevents replay. Never remove the markers to force a second write. Verify the actual value and the car after each step.
+1. Check the car directly and end any session with the manufacturer’s controls if needed. Unplug once safe.
+2. While OCPP is connected, restore the original wallbox mode in Access and verify it. Restore the previous OCPP and authorization settings in Teltonika and verify normal operation.
+3. For a temporary disable use **Recovery guide → Stage Off**, then save and restart the dedicated child. Preserve the pairing.
+4. To go back a version, keep the car unplugged. Restore the previous private directory and matching configuration and package from the verified backup together. Older previews cannot interpret rotated certificate slots or the new recovery records. Review any old one-use permissions before starting. Recheck the prior setup before relying on it.
+5. Only after verifying the previous workflow, remove a retired plugin using the host’s normal management tool. Keep backups private. Never post the pairing code, real connection details, native permits, vehicle data, keys or logs publicly.

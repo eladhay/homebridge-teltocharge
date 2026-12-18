@@ -1,0 +1,533 @@
+'use strict'
+;(()=>{
+  const steps=['Start','Bridge','Security','Phone','Checks','Access','Home']
+  const html=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+  const failure=code=>{throw Error(code)}
+  function blocks(data) {
+    if(!Array.isArray(data)||data.length>1)failure('MULTIPLE')
+    if(!data.length)return []
+    const x=data[0]
+    if(!x || typeof x!=='object'||Array.isArray(x)||x.accessory||x.plugin_map||
+      ![undefined,'TeltoCharge','homebridge-teltocharge.TeltoCharge'].includes(x.platform)||
+      ![undefined,'off','demo','inspect','manual'].includes(x.mode))failure('HOST')
+    return [{...x,platform:x.platform||'TeltoCharge'}]
+  }
+  function build(data,s,mode,name,confirmed=false) {
+    const prior=blocks(data)[0]||{platform:'TeltoCharge'}
+    if(typeof name!=='string'||!name.trim()||name.length>48||/[\x00-\x1f\x7f]/.test(name))failure('NAME')
+    if(!['inspect','manual','off','demo'].includes(mode))failure('INVALID_MODE')
+    const live=['inspect','manual'].includes(mode)
+    if(live&&(!s.configured||mode!==s.mode||!s.address||!s.port))failure('STALE')
+    if(mode==='manual'&&(!s.child||(!s.aligned&&!confirmed)))failure('REACTIVATE')
+    return [{...prior,name:name.trim(),mode,...(live?{bindAddress:s.address,port:s.port}:{})}]
+  }
+  function problem(s) {
+    const l=s.live
+    if(!s.configured)return 'Create the local connection in Security first.'
+    if(!s.aligned)return 'The private settings and Homebridge differ. Stage the matching settings below, save and restart the dedicated bridge.'
+    if(!s.child)return 'Assign TeltoCharge to its own child bridge. Save and restart Homebridge, then reopen this page.'
+    if(!l)return 'No recent update. Check the child bridge logs, private file permissions, bridge address and port. Reopen after the bridge starts.'
+    if(l.error)return ({
+      tls:'TLS failed. Check Level 2, the selected root, the IP in the URL and the date on both devices.',
+      credentials:'Sign-in failed. Check the URL ending, case-sensitive identity and 40 hex characters.',
+      identity:'The charger did not match the saved serial or supported model. Check Device Info and correct the binding in Bridge.',
+      port:'The listener could not start. Check whether the selected address and port are available.',
+      disconnected:'The charger disconnected. Check Wi-Fi, OCPP and the address before trying another command.',
+      stopped:'The child bridge stopped. Check its logs before starting it again.'
+    })[l.error]
+    if(!l.authenticated)return 'Waiting for TeltoCharge. Complete Save & Connect in the phone app. Check that the charger and server share a subnet.'
+    if(!l.identified)return 'Connected. Waiting for a matching charger model and serial number.'
+    if(l.native.rebootRequired)return 'Card-free authorization is blocked. Review the pending change in Access before relying on this charger.'
+    if(s.nativeNoAuth && l.native.state==='failed')return 'Unable to read card-free mode. Reconnect for a new check. Start is blocked. A known active session can still be stopped.'
+    if(s.nativeNoAuth && ['checking','writing','verifying'].includes(l.native.state))return 'Checking the card-free setting. Wait for the verified result before continuing.'
+    if(l.connector==='Unknown')return 'No fresh connector report yet. A network connection alone does not confirm charging status.'
+    if(['Faulted','Unavailable','Reserved'].includes(l.connector))return 'The connector is unavailable. Check the Teltonika app and resolve the condition before testing.'
+    if(l.uncertain || (l.connector==='Charging'&&!l.canStop&&s.mode==='manual'))return 'The session is uncertain. Use the car to stop if needed. The plugin will not guess a transaction ID.'
+    if(l.pending)return 'Waiting for the charger to confirm the last action. Avoid another tap.'
+    if(l.connector!=='Available'&&s.mode==='inspect')return 'Inspect refuses charging. Unplug the car and wait for Available before enabling controls.'
+    return ''
+  }
+  const ready=s=>s.live?.connector==='Available'&&s.live.identified&&s.live.listening&&s.live.authenticated&&
+    !s.live.uncertain&&(!s.nativeNoAuth||s.live.native.verified===true||s.live.native.rebootRequired===true)&&!s.live.session&&!s.live.pending&&s.aligned&&s.child
+  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready};return}
+
+  const host=window.homebridge
+  const $=id=>document.getElementById('tc-'+id)
+  const field=id=>$(id)?.value.trim()||''
+  const yes=id=>$(id)?.checked===true
+  const view=$('view')
+  let s,original,name,screen=0,busy=false,staged=false,secret='',timer,refresh,sim='Waiting',polling=false,locked=false
+  const draft={identity:'HomeCharger',address:'',port:'9443',serial:''}
+  const err={
+    HOST:'Open Plugin Config in Homebridge and check that the platform settings are valid.',
+    LOGIN:'Enable Homebridge UI authentication before using the setup wizard.',
+    MULTIPLE:'Keep exactly one TeltoCharge platform block. No settings were changed.',
+    STALE:'Settings changed in another window. Close and reopen Plugin Config to review the current values.',
+    STORAGE:'Check that Homebridge UI and the bridge use the same owner and storage folder. Other users must not have write access.',
+    UNSAFE:'Check ownership, permissions and contents of the private commissioning files.',
+    UNSAFE_DIRECTORY:'The teltocharge directory must be owned by the Homebridge service and have permissions 0700.',
+    UNSAFE_FILE:'A private file has unexpected ownership or permissions. Use regular files with mode 0600.',
+    BUSY:'Another setup is in progress. Wait for it to finish before reopening.',
+    INCOMPLETE:'A private profile is incomplete. Restore it from your backup before continuing.',
+    INVALID_BINDING:'Check the existing private profile and TLS files. They have been left in place.',
+    INVALID_TLS:'Certificate and key validation failed. Check your existing private files.',
+    INVALID_BACKUP:'The previous credentials could not be verified. Review the local backup before continuing.',
+    NETWORK:'Network interfaces could not be read. Check the server network.',
+    PENDING:'Review the pending charger change in Access before editing.',
+    OCCUPIED:'A target file is already present. Check the service folder before creating credentials.',
+    TAG_CONFLICT:'Existing local tags conflict with this option. Preserve your current settings and review the private profile.',
+    ADDRESS:'Select a private IPv4 address on this server. Use the same subnet as your charger.',
+    PORT:'Use a whole port number from 1024 to 65535.',
+    NAME:'Enter an accessory name between 1 and 48 characters.',
+    IDENTITY:'Use 1–25 letters, digits, underscores or hyphens for the identity and serial number.',
+    CERTIFICATE:'Certificate generation failed. Check that the Homebridge service can run OpenSSL or LibreSSL.',
+    NEED_AVAILABLE:'Unplug the vehicle and wait for a fresh Available report with no pending session.',
+    VERIFY:'Save the settings, assign a dedicated child bridge and check the unplugged charger before enabling control.',
+    CONSENT:'Review and confirm the conditions for this action.',
+    REBOOT:'Check the new value after a confirmed charger reboot. Restarting Homebridge alone is insufficient.',
+    REACTIVATE:'To restore a manual profile, confirm access on the Checks page with a dedicated child bridge. Otherwise use Access to return to inspection first.',
+    RESTORE:'Review the original wallbox mode and confirm the rollback decision before removing card-free access.',
+    CHECK_MODE:'Refresh Checks and confirm a writable mode. A second change requires a new connection.',
+    COPY:'Select the displayed text and copy it manually. Your browser blocked automatic copying.',
+    TIMEOUT:'Homebridge has not answered. Close and reopen Plugin Config to check what changed before retrying.',
+    SAVING:'This change is staged. Use Save in Homebridge, then reopen the editor.',
+    LOCKED:'Close and reopen the editor to review this change.',
+    CORRECTION_LOCKED:'Correcting the charger identity is limited to a new inspection before enabling controls.'
+  }
+  function note(message='',bad=false) {
+    $('note').hidden=!message
+    $('note').textContent=message
+    $('note').className=bad?'issue':''
+  }
+  function showError(e) {
+    const code=e?.error?.code||e?.message
+    if(['STALE','TIMEOUT','LOCKED','HOST'].includes(code)){
+      locked=true
+      host?.disableSaveButton?.()
+    }
+    note(err[code]||'Unable to complete this step. Review the child bridge logs and reopen settings before trying again.',true)
+  }
+  async function limit(p) {
+    let t
+    try{return await Promise.race([p,new Promise((_,reject)=>{
+      t=setTimeout(()=>reject(Error('TIMEOUT')),45000)
+    })])} finally {clearTimeout(t)}
+  }
+  const request=(path,data={})=>limit(host.request('/'+path,{revision:s?.revision,hostRevision:s?.hostRevision,...data}))
+  const button=(action,text,kind='',disabled=false)=>`<button type="button" class="${kind}" data-action="${action}" ${disabled?'disabled':''}>${html(text)}</button>`
+  const go=(n,text,kind='')=>button('step-'+n,text,kind)
+  const actions=(...items)=>'<div class="buttons">'+items.join('')+'</div>'
+  const box=(body,kind='box')=>`<div class="${kind}">${body}</div>`
+  const msg=(body,kind='notice')=>box(body,'note '+kind)
+  const heading=(title,desc)=>`<div class="kicker">Step ${screen+1} of 7</div><h2>${title}</h2><p class="hint">${desc}</p>`
+  const input=(id,title,value='',more='')=>`<label>${title}<input id="tc-${id}" value="${html(value)}" autocorrect="off" autocapitalize="none" autocomplete="off" spellcheck="false" ${more}></label>`
+  const tick=(id,title,checked=false)=>`<label class="tick"><input type="checkbox" id="tc-${id}" ${checked?'checked':''}><span>${title}</span></label>`
+  const copy=(id,label,value)=>`<div class="copyLine"><div><small>${label}</small><code id="tc-${id}">${html(value)}</code></div>${button('copy-'+id,'Copy')}</div>`
+  const unplug=()=>tick('unplugged','The car is unplugged. I can restore the original settings.')
+  const statusRow=(label,detail,pass,end)=>`<div class="checkrow"><span aria-hidden="true" class="ind ${pass?'pass':''}">${pass?'✓':'–'}</span><span><strong>${label}</strong><small>${detail}</small></span><b class="${pass?'ok':''}">${html(end)}</b></div>`
+  const art=`<svg viewBox="0 0 190 200" fill="none" aria-hidden="true">
+    <circle cx="96" cy="95" r="93" fill="#5986d3" opacity=".13"/>
+    <circle cx="96" cy="95" r="74" stroke="#7396d4" stroke-dasharray="3 7" opacity=".54"/>
+    <path d="M86 133v16c0 40 68 43 68-1v-29" stroke="#07192d" stroke-width="10" stroke-linecap="round"/>
+    <path d="M86 133v16c0 40 68 43 68-1v-29" stroke="#6297e7" stroke-width="2"/>
+    <rect x="48" y="31" width="84" height="110" rx="24" fill="#6c90ca"/>
+    <rect x="42" y="28" width="84" height="110" rx="24" fill="#e8f1ff"/>
+    <rect x="49" y="35" width="70" height="96" rx="18" fill="#192e54"/>
+    <path d="M91 52 68 85h14l-4 22 23-33H88z" fill="#c3ff87"/>
+    <rect x="73" y="117" width="22" height="4" rx="2" fill="#80ebb8"/>
+    <path d="M150 99v-9m9 9v-9" stroke="#b9ff8b" stroke-linecap="round" stroke-width="4"/>
+    <rect x="143" y="97" width="23" height="25" rx="6" fill="#e8f1ff"/>
+    <path d="M33 52a42 42 0 0 1 31-37m-42 34A53 53 0 0 1 62 5" stroke="#bccff6" stroke-linecap="round" stroke-width="3"/>
+  </svg>`
+  function welcome() {
+    return `<div class="hero"><div><div class="kicker">EV charging · Apple Home</div><h1>Charging in<br>Apple Home</h1>
+    <p>Use one outlet to check, start or stop a session. Your car keeps its own schedule.</p></div>${art}</div>
+    <div class="pair"><div class="box"><div class="kicker">Real charger</div><h3>${s.configured?'Manage connection':'Set up TeltoCharge'}</h3>
+    <p>${s.configured?'Review your local connection, charging preferences and recovery options.':'Connect an EVC121 on your network. Have the app and device serial ready.'}</p>
+    ${go(s.configured?4:1,s.configured?'View connection':'Start setup →','primary')}</div>
+    <div class="box"><div class="kicker">No hardware</div><h3>Try a virtual car</h3><p>See how Home shows a waiting car, a charging session and a lost connection.</p>${button('demo','Try the demo')}</div></div>
+    ${msg('For setup, unplug the car and back up Homebridge. Even inspection can interrupt normal charging.','attention')}`
+  }
+  function demo(){
+    const lost=sim==='Offline',run=sim==='Charging',on=run||sim==='Waiting'
+    return `<div class="kicker">Offline example</div><h2>EV Charger Demo</h2>
+      <p class="hint">Explore sample states here without changing settings or contacting a real charger.</p>
+      ${box(statusRow('Outlet','A session can wait for the car.',on&&!lost,lost?'Unknown':on?'On':'Off')+
+        statusRow('In use','The charger reports power delivery.',run,lost?'Unknown':run?'Yes':'No'))}
+      ${actions(...['Ready','Waiting','Charging','Offline'].map(v=>button('sim-'+v,v,sim===v?'primary':'')))}
+      ${msg(({Waiting:'The car is waiting for its timer. The session stays open.',Charging:'The car is drawing power in this example.',Ready:'The cable is connected with no open session.',Offline:'Live status is unknown. Home controls are unavailable.'})[sim])}
+      ${!s.configured?box('<h3>Try an outlet in Apple Home</h3><p class="hint">A separate simulated outlet is available after saving and restarting the bridge. It has no network listener.</p>'+actions(button('stage-demo','Stage demo outlet'))):''}
+      ${actions(go(0,'Back'),go(s.configured?4:1,s.configured?'Check connection':'Set up a real charger','primary'))}`
+  }
+  const identityFields=()=>input('identity','Charger point identity',draft.identity,'maxlength="25"')+
+    '<small>Choose a short name using letters, numbers, hyphens or underscores. The app must match it exactly.</small>'+
+    input('serial','Charger serial number',draft.serial,'type="password" maxlength="25"')+
+    '<small>Find it in Teltonika → Settings → Device Info. It stays on the server.</small>'
+  function bridge(){
+    const options=s.addresses.map(ip=>`<option ${ip===draft.address?'selected':''}>${html(ip)}</option>`).join('')
+    return heading('Choose your bridge','Use a stable address on the same private network as the charger. Prefer Ethernet when available.')+
+      input('name','Apple Home accessory name',name,'maxlength="48"')+
+      (s.configured?box(copy('saved-url',s.rootAvailable?'Secure OCPP address':'Bridge listener',s.rootAvailable?s.url:s.address+' · port '+s.port)+copy('saved-identity','Charger point identity',s.identity),'panel')+
+      (s.canCorrect?`<details><summary>Correct identity or serial number</summary>${identityFields()}${unplug()}${actions(button('correct','Save correction'))}</details>`:'')+
+      msg('To move to another IP, see the recovery guide. The certificate is tied to the bridge address.')+
+      actions(go(0,'Back'),button('stage-current','Stage settings'),go(2,'Security →','primary')):
+      `<div class="pair"><label>Bridge IPv4 address<select id="tc-address"><option value="">Select a network</option>${options}</select></label>
+      ${input('port','Secure OCPP port',draft.port,'type="number" inputmode="numeric" min="1024" max="65535"')}</div>
+      ${options?'':msg('No suitable local interface found. Check the server network and reopen this page.','attention')}
+      ${identityFields()}
+      ${msg('Keep this port private. Avoid port forwarding. The charger connects to the bridge over Wi-Fi or Ethernet.')}
+      ${actions(go(0,'Back'),button('network','Review security →','primary',!options))}`)
+  }
+  const credentials=()=>secret?box(`<h3>Save this password now</h3><p>Store the 40 hex characters privately. You cannot retrieve them after closing the editor or after five minutes.</p>
+    <input readonly aria-label="One-time OCPP password" autocomplete="off" type="password" id="tc-secret" value="${html(secret)}">
+    ${actions(button('reveal','Show password'),button('forget','Hide permanently'),button('copy-secret','Copy password','primary'))}`):''
+  function security(){
+    if(!s.configured&&!draft.serial)return heading('Prepare the secure connection','Choose the bridge and enter the charger details first.')+actions(go(1,'Enter bridge details','primary'))
+    if(!s.configured)return heading('Secure the connection','Level 2 uses a local certificate and a dedicated password between your charger and Homebridge.')+
+      box(copy('target','OCPP base URL','wss://'+draft.address+':'+draft.port+'/ocpp/')+copy('identifier','Charger point identity',draft.identity),'panel')+
+      msg('Use an authenticated Homebridge UI over HTTPS or on the server itself. Keep all private keys on the server.','attention')+
+      box(`<h3>What will be created</h3><p>A local certificate for this address, a public root to import on your phone and one password. The private files are created immediately, even if you cancel the Homebridge dialog.</p>
+        ${unplug()}${tick('backup','I have a current backup and recorded the original charger settings.') }`)+
+      actions(go(1,'Back'),button('provision','Create credentials','primary'))
+    return heading('Connection credentials','Use these details only for your charger. Transfer the public root to Files on your phone.')+
+      credentials()+
+      box(`<div class="split"><h3>Root certificate</h3>${s.rootAvailable?button('download','Download PEM'):''}</div>
+         ${s.rootAvailable?`<small>SHA-256 fingerprint</small><code>${html(s.rootFingerprint)}</code>
+          <details><summary>Copy public PEM instead</summary>${button('pem','Show certificate')}<div id="tc-pem"></div></details>`:
+         '<p>Your original setup manages the root separately. Keep the certificate already trusted by the station.</p>'}
+         <small>Server certificate expires ${html(s.expiresAt?.slice(0,10)||'on the date stated in the certificate')}.</small>`)+
+      (!s.aligned?msg('After saving the password, stage the connection and click Save in Homebridge. Set up a child bridge and restart it before connecting the phone.'):'')+
+      (s.canRotate?`<details><summary>Replace or renew credentials</summary><p>Replacement writes a new password and root immediately. Keep the previous password and root for rollback. Restart the child and update both fields in Teltonika. Only one previous set is kept.</p>
+        ${unplug()}${tick('backup','I have saved a backup and can reconfigure the phone.') }
+        ${actions(s.canRollback?button('rollback','Restore previous set','danger'):'',button('rotate','Replace credentials'))}</details>`:'')+
+      actions(go(1,'Bridge'),!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):'',go(3,'Phone guide →','primary'))
+  }
+  function phone(){
+    if(!s.rootAvailable)return heading('Keep your existing credentials','This profile was provisioned separately. Keep its trusted root, password and existing secure URL, which may use a DNS name.')+
+      box(copy('user','Charger point identity',s.identity)+`<p>Verify the current Level 2 profile and URL with the host administrator. The listener address in Bridge may differ from the name in your certificate.</p>`)+
+      actions(go(2,'Security'),go(4,'Check connection →','primary'))
+    return heading('Connect in Teltonika','Open the charger in the Teltonika app over Bluetooth. Go to Settings → Connectivity → OCPP.')+
+      `<div class="phone"><div class="split"><strong>Connectivity</strong><span class="step">Phone field guide</span></div>
+       <div class="rail"><span>WiFi</span><span>Ethernet</span><span>Mobile</span><b>OCPP</b></div>
+       ${copy('url','URL',s.url)}${copy('user','Charger point identity',s.identity)}
+       <div class="copyLine"><div><small>Enable security profile</small>Level 2</div><div><small>Password[hex-string]</small>40 characters</div></div>
+      </div>`+
+      box(`<ol>
+        <li>Turn on <strong>Enable OCPP</strong>. Enter the URL exactly, including the final slash. The charger appends the identity.</li>
+        <li>Enter the separate identity. Turn on <strong>Enable security profile</strong>, choose <strong>Level 2</strong> and save the picker.</li>
+        <li>Open <strong>Certificate Management → +</strong>. Import the public PEM from Files. Return and select it under <strong>Root certificate</strong>. Keep the private key on the bridge.</li>
+        <li>Paste the saved hex password. When the listener is ready, tap <strong>Save &amp; Connect</strong> once. Wait for Connected, then check the bridge.</li>
+      </ol>`)+
+      (!s.live?.listening?msg('Wait before Save &amp; Connect. A running listener has not been confirmed. Save the staged settings and start the child bridge first.','attention'):'')+
+      actions(go(2,'Security'),go(4,'Check connection →','primary'))
+  }
+  function checks(){
+    const l=s.live||{},ok=l.identified&&l.authenticated&&l.listening
+    const trouble=problem(s)
+    const label=l.connector||'Unknown'
+    return heading('Connection check','Follow the connection from Homebridge to the cable. These checks read the latest bridge report.')+
+      box(statusRow('Dedicated child bridge','Separate from your other accessories',s.child,s.child?'Configured':'Set up required')+
+        statusRow('Secure listener',html(s.address)+ ' · port '+html(s.port),l.listening,l.listening?'Listening':'Waiting')+
+        statusRow('OCPP connection','Level 2 · encrypted and authenticated',l.authenticated,l.authenticated?'Connected':'Waiting')+
+        statusRow('Charger identity','Teltonika EVC121 · model and serial',ok,ok?'Verified':'Waiting')+
+        statusRow('Connector 1','Reported by the charger',ok&&label!=='Unknown',label))+
+      box(`<div class="split"><strong>${s.mode==='manual'?'Apple Home control':'Inspection only'}</strong>${button('refresh','Refresh','inline')}</div>
+        <p>${l.session?'Session confirmed':l.connector==='Charging'?'Charger reports charging':'No confirmed session'} · ${l.canStop?'Stop available':l.canStart?'Start available':'Controls idle'}</p>
+        <small>${l.at?'Last report '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent report'} </small>`,'panel')+
+      msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
+      (!s.child?msg('In Homebridge → Plugins → TeltoCharge, open Bridge Settings, enable a child bridge and save. The first addition requires one parent restart. Reopen Plugin Config afterward.'):'')+
+      (!s.aligned&&s.mode==='manual'&&s.child?tick('reactivate','I verified the unplugged charger and approve reactivating this manual profile, including its existing card-free and tag permissions.'):'')+
+      actions(go(3,'Phone'),(!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):''),go(5,'Review access →','primary'))
+  }
+  const modes={'0':'Authorization required','1':'No authorization','2':'Default ID'}
+  function nativePanel(){
+    if(!s.nativeNoAuth||s.mode!=='manual')return ''
+    const n=s.live?.native||{},v=n.value,free=ready(s)
+    const head=`<h3>Wallbox authorization</h3><p>${v?html(modes[v])+' · mode '+html(v):'No confirmed reading'}${n.readOnly?' · read only':''}</p>
+      <small>${s.original!==null?'Original recorded mode '+html(s.original)+'. ':''}${s.live?.nativeActive?'Card-free authorization is active.':'Card-free authorization has not been confirmed.'}</small>`
+    if(s.guard||n.rebootRequired) return box(head+
+      msg('The mode change needs verification. Check the charger and follow its approved reboot procedure if required. A Homebridge restart alone cannot prove a charger reboot.','attention')+
+      (s.guard?.acknowledged?msg('Acknowledgment saved. Reconnect within five minutes for an independent mode read.'):
+        `${tick('reboot','I verified a physical charger reboot, an unplugged cable and the displayed mode.')}
+        ${actions(button('ack','Confirm reboot and mode','',!free||!v||!n.rebootRequired))}`))
+    if(s.queued)return box(head+msg(s.queued.expired?'The request expired. Cancel it to continue.':'One change to mode '+html(s.queued.to)+' is queued for up to five minutes. Refresh to check the result.')+
+      actions(button('cancel','Cancel queued request')))
+    if(!n.verified||n.readOnly||!free||!s.allowDefaultId)return box(head+msg('Changes require a verified writable mode, card-free permission and an unplugged charger reporting Available.'))
+    if(n.writeAttempted)return box(head+msg('One request was made on this connection. For another change, reconnect the unplugged charger and confirm a new mode reading.'))
+    return box(head+msg('Each action below sends one persistent change. The pilot used mode 2. Move one step at a time. Restoring mode 0 can require a card again.','attention')+
+      tick('consent','I verified the unplugged car and the original setting. I approve one change and understand that modes 1 and 2 can allow anyone at the cable to charge.')+
+      actions(...({'0':['1'],'1':['0','2'],'2':['1']}[v]||[]).map(to=>button('native-'+to,'Set '+modes[to]+' ('+to+')',to==='2'?'primary':''))))
+  }
+  function access(){
+    const can=ready(s),tags=s.hasAllowedTags
+    return heading('Choose who can charge','Apple Home control and card-free charging are separate choices. Neither changes the vehicle timer or electrical limits.')+
+      (s.live?.native?.value?msg('Charger reports '+html(modes[s.live.native.value])+' (mode '+html(s.live.native.value)+'). OCPP security stays at Level 2.'):'')+
+      nativePanel()+
+      box(`<h3>Bridge permissions</h3><p class="hint">${s.mode==='manual'?'Home control is enabled in the private profile.':'Inspection currently denies all charging authorization.'}</p>
+      ${tick('home','Allow paired Apple Home users and automations to request Start and Stop.',s.mode==='manual')}
+      ${tags?msg('Configured local tags are preserved. Review them privately before changing authorization.','attention'):
+        tick('card','Allow card-free operation in verified modes 1 and 2. Anyone who can reach the cable may charge. Power can resume after an outage.',s.nativeNoAuth)+
+        (s.nativeNoAuth&&!s.allowDefaultId?tick('legacy','Keep the existing restriction to mode 1. Uncheck only to allow Default ID.',true):'')+
+        `<details><summary>Advanced waiting option</summary>${tick('waiting','Allow one explicit Start from SuspendedEVSE after the bridge observes the charger. Only use when no other session exists.',s.allowWaitingStart)}</details>`}
+      ${s.nativeNoAuth?tick('restore','If withdrawing card-free access, I have restored the original device mode or deliberately chosen to keep it. The charger setting persists separately.') : ''}
+      ${unplug()}${tick('agree','Apply the selected permissions to the private profile now. I will save the matching Homebridge settings and restart the child.')}
+      ${!can?msg('Return to Checks for a verified, unplugged connection before granting control.','attention'):''}
+      ${actions(button('configure','Apply and stage settings','primary',!!s.blocked))}`)+
+      msg('Saving permissions does not write the wallbox mode. After restart, return here for any separate card-free change. Restore the original charger mode before withdrawing permissions.')+
+      actions(go(4,'Checks'),go(6,'Pair in Home →','primary'))
+  }
+  function home(){
+    return heading('Pair with Apple Home','Keep an existing pairing. Add the dedicated child only once.')+
+      box(`<ol><li>Save your staged settings in Homebridge. In <strong>Plugins → TeltoCharge → Bridge Settings</strong>, enable a dedicated child if needed. Its first setup requires a parent restart.</li>
+       <li>Open the child bridge settings or pairing view to display its QR code. Keep the code private.</li>
+       <li>In Apple Home, tap <strong>+ → Add Accessory</strong>, scan the child QR and choose a room for <strong>${html(name)}</strong>.</li></ol>`)+
+      msg(s.mode==='manual'&&s.aligned&&s.child&&!problem(s)?'Test only when immediate charging is acceptable. Check the vehicle before each tap.':'Controls are not ready. Finish inspection, enable access and save the matching configuration first.','attention')+
+      box(`<h3>Confirm the first session</h3><p>When ready, plug in and check the car. A card-free session may open automatically. If none opens, tap On once. Verify power in the car, then tap Off and confirm delivery stops.</p>
+      <p><strong>On</strong> can mean the car is waiting. <strong>In Use</strong> follows a fresh Charging report. A failed tap may still complete. Use the vehicle controls if needed.</p>`)+
+      actions(go(5,'Access'),go(4,'View live checks','primary'))
+  }
+  function help(){
+    return `<div class="kicker">Maintenance</div><h2>Recover your connection</h2>
+      <p>Check the vehicle first. If a session is uncertain, stop from the vehicle and verify that power delivery has stopped. Keep the car unplugged during setup.</p>
+      ${box(`<h3>No Response or a lost connection</h3><p>Review Checks. The bridge needs a fresh matching meter report to recover a known session. It never repeats a command. A missing reading can leave Stop unavailable.</p>`)}
+      ${box(`<h3>Credentials and network</h3><p>Verify the bridge IP, port and final slash, then check the separate identity. If the IP changed, restore the original address before reconnecting. For a lost password or expiring certificate, use Security to replace both credentials and update the app.</p>`)}
+      ${box(`<h3>Return to the original setup</h3><ol><li>While connected, restore the original wallbox mode in Access. Verify each change, reconnecting between steps.</li><li>Restore previous OCPP and authorization settings in Teltonika. Check ordinary charging separately.</li><li>Stage Off, save and restart only the child. Off does not stop a session or undo wallbox settings.</li></ol>`)}
+      ${tick('off','I have checked the car and restored the station settings.')}
+      ${actions(go(s?.configured?4:0,'Back'),button('stage-off','Stage Off','danger'))}`
+  }
+  function remember() {
+    if(screen!==1 || !$('name'))return
+    name=field('name')
+    for(const k of Object.keys(draft)) if($(k))draft[k]=field(k)
+  }
+  function erase(){
+    clearTimeout(timer)
+    secret=''
+    if($('secret'))$('secret').value=''
+  }
+  function draw(n=screen,keep=false) {
+    clearTimeout(refresh)
+    if(!keep)note()
+    screen=n
+    const header=$('connection')
+    const connected=s.live?.authenticated&&s.live.identified
+    header.textContent=n===7?'Simulation':connected?'Connected':s.configured?'Setup saved':'Local setup'
+    header.className='pill'+(connected&&n!==7?' ok':'')
+    $('nav').innerHTML=steps.map((label,i)=>button('step-'+i,label,i===n?'here':'',
+      (!s.configured&&i>2)||(i===2&&!s.configured&&!draft.serial))).join('')
+    $('nav').querySelector('.here')?.setAttribute('aria-current','step')
+    view.innerHTML=[welcome,bridge,security,phone,checks,access,home,demo,help][n]()
+    if(n===4)refresh=setTimeout(poll,5000)
+    if(!keep){
+      const h=view.querySelector('h2,h1')
+      if(h){h.tabIndex=-1;h.focus({preventScroll:true})}
+    }
+    host.fixScrollHeight?.()
+  }
+  function checkRevision(next){
+    if(next.revision!==s.revision || next.hostRevision!==s.hostRevision)failure('STALE')
+  }
+  async function poll(){
+    if(busy||polling||locked||screen!==4)return
+    polling=true
+    try {
+      const next=await request('state')
+      if(screen!==4||busy)return
+      checkRevision(next)
+      s=next
+      if(!view.contains(document.activeElement)||document.activeElement.tagName!=='INPUT'){
+        const focused=document.activeElement?.dataset?.action
+        const approved=yes('reactivate')
+        draw(4,true)
+        if(approved&&$('reactivate'))$('reactivate').checked=true
+        if(focused)view.querySelector('[data-action="'+focused+'"]')?.focus({preventScroll:true})
+      } else refresh=setTimeout(poll,5000)
+    } catch(e){showError(e)} finally {polling=false}
+  }
+  async function recheck() {
+    if(staged)failure('SAVING')
+    if(locked)failure('LOCKED')
+    const next=blocks(await limit(host.getPluginConfig()))
+    if(JSON.stringify(original)!==JSON.stringify(next))failure('STALE')
+    await request('validate')
+  }
+  async function stage(mode,confirmed=false) {
+    await recheck()
+    const changed=build(original,s,mode,name,confirmed||yes('reactivate'))
+    const saved=await limit(host.updatePluginConfig(changed))
+    const actual=blocks(Array.isArray(saved)?saved:await limit(host.getPluginConfig()))[0]
+    for(const k of ['name','mode','port','bindAddress']){
+      if(actual?.[k]!==changed[0][k])failure('LOCKED')
+    }
+    staged=true
+    host.enableSaveButton?.()
+    note('Ready to save '+mode+' settings. '+(secret?'Store the password first. ':'')+
+      'Use Save in Homebridge. Choose a dedicated child and restart it, then reopen this editor.')
+  }
+  function details(){
+    remember()
+    if(!name || name.length>48)failure('NAME')
+    if(!s.configured){
+      if(!s.addresses.includes(draft.address))failure('ADDRESS')
+      if(!/^\d+$/.test(draft.port)||+draft.port<1024||+draft.port>65535)failure('PORT')
+    }
+    if(![draft.identity,draft.serial].every(v=>/^[\w-]{1,25}$/.test(v)))failure('IDENTITY')
+  }
+  async function write(op,extra) {
+    await recheck()
+    return request(op,{confirm:true,unplugged:yes('unplugged'),...extra})
+  }
+  async function handle(action) {
+    if(action!=='refresh')note()
+    if(action.startsWith('step-')||action==='demo'||action==='help'){
+      remember()
+      let n=action==='demo'?7:action==='help'?8:Number(action.slice(5))
+      if(n===2&&!s.configured)details()
+      if((n===4||n===5||n===6)&&!locked){
+        const next=await request('state')
+        checkRevision(next)
+        s=next
+      }
+      return draw(n)
+    }
+    if(action.startsWith('sim-')){sim=action.slice(4);return draw(7)}
+    if(action==='network'){details();return draw(2)}
+    if(action==='reveal'){
+      const el=$('secret')
+      el.type=el.type==='password'?'text':'password'
+      el.select()
+      view.querySelector('[data-action=reveal]').textContent=el.type==='password'?'Show password':'Mask password'
+      return
+    }
+    if(action==='forget'){erase();return draw(2)}
+    if(action.startsWith('copy-')){
+      const id=action.slice(5)
+      const value=id==='secret'?secret:$(id)?.textContent
+      if(!value)failure('COPY')
+      try{await navigator.clipboard.writeText(value)}
+      catch{failure('COPY')}
+      note(id==='secret'?'Password copied. Store it securely, then clear your clipboard.':'Copied.')
+      return
+    }
+    if(action==='download'||action==='pem'){
+      const pem=await request('root')
+      if(!/^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----\s*$/.test(pem)||
+         pem.includes('PRIVATE KEY'))failure('INVALID_TLS')
+      if(action==='pem'){
+        $('pem').innerHTML=copy('public','Public certificate',pem)
+        return
+      }
+      const url=URL.createObjectURL(new Blob([pem+'\n'],{type:'application/x-pem-file'}))
+      const a=document.createElement('a')
+      a.href=url
+      a.download='TeltoCharge-Root.pem'
+      view.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(()=>URL.revokeObjectURL(url),30000)
+      note('Look for TeltoCharge-Root.pem in Downloads. If downloads are blocked, use Copy public PEM instead.')
+      return
+    }
+    if(action==='refresh'){
+      const next=await request('state')
+      checkRevision(next)
+      s=next
+      return draw(4)
+    }
+    if(action==='stage-off'&&!yes('off'))failure('CONSENT')
+    if(action.startsWith('stage-')){
+      remember()
+      return stage(action==='stage-current'?s.mode:action.slice(6))
+    }
+    if(action==='correct'){
+      details()
+      s=await write('correct',{identity:draft.identity,serial:draft.serial})
+      draft.serial=''
+      draw(2)
+      note('Correction saved. Restart the child bridge and verify the identity again.')
+      return
+    }
+    if(action==='provision'||action==='rotate'){
+      if(action==='provision')details()
+      const payload=action==='provision'?{...draft,port:Number(draft.port)}:{}
+      const out=await write(action,{...payload,backedUp:yes('backup')})
+      s=out.state
+      draft.serial=''
+      erase()
+      secret=out.passwordHex
+      timer=setTimeout(()=>{erase();if(screen===2)draw(2);note('Password cleared. If it was lost, replace credentials in Security.')},300000)
+      draw(2)
+      note('Private files created. Save the password and public root before closing.'+(action==='rotate'?' Restart the child, then update the app.':''))
+      return
+    }
+    if(action==='rollback'){
+      if(!yes('backup'))failure('CONSENT')
+      s=await write('rollback')
+      erase();draw(2);note('Previous credentials restored. Restart the child and use the previous password and root.')
+      return
+    }
+    if(action==='configure'){
+      if(!yes('agree'))failure('CONSENT')
+      const manual=yes('home'),card=yes('card'),allowWaitingStart=yes('waiting')
+      if(!manual&&(card||allowWaitingStart))failure('CONSENT')
+      const mode=manual?'manual':'inspect'
+      s=await write('configure',{mode,nativeNoAuth:card,allowDefaultId:card&&!yes('legacy'),allowWaitingStart,
+        restoreReviewed:yes('restore'),
+        allowCableAccess:card,allowHome:manual,allowWaiting:allowWaitingStart})
+      draw(4)
+      await stage(mode,manual)
+      return
+    }
+    if(action.startsWith('native-')||action==='ack'||action==='cancel'){
+      const op=action==='ack'||action==='cancel'?action:'request'
+      const value=s.live?.native?.value
+      if(op==='request'&&!yes('consent'))failure('CONSENT')
+      if(op==='ack'&&!yes('reboot'))failure('REBOOT')
+      s=await write(op,{from:value,to:action.slice(7),actual:value,allowCableAccess:yes('consent'),
+        unplugged:yes('consent')||yes('reboot'),rebootConfirmed:yes('reboot')})
+      draw(4)
+      note(op==='request'?'One change requested. Wait for readback, then review Access.':
+        op==='ack'?'Confirmation recorded. Reconnect the child within five minutes to check the new value.':
+        'The queued request was removed. Check the displayed mode.')
+    }
+  }
+  $('view').addEventListener('change',event=>{
+    if(event.target===$('home')&&!yes('home')){
+      for(const id of ['card','waiting']) if($(id))$(id).checked=false
+    }
+  })
+  document.getElementById('tc').addEventListener('click',async event=>{
+    const button=event.target.closest('button[data-action]')
+    if(!button||!s||busy||button.disabled)return
+    busy=true
+    clearTimeout(refresh)
+    view.setAttribute('aria-busy','true')
+    try{await handle(button.dataset.action)}
+    catch(e){showError(e)}
+    finally{
+      busy=false
+      view.removeAttribute('aria-busy')
+      if(screen===4&&!locked){clearTimeout(refresh);refresh=setTimeout(poll,5000)}
+      if(!$('note').hidden)$('note').scrollIntoView({block:'nearest'})
+    }
+  })
+  async function start(){
+    try{
+      host.disableSaveButton?.()
+      if(host.serverEnv?.formAuth===false)failure('LOGIN')
+      host.userCurrentLightingMode?.().then(mode=>document.getElementById('tc').classList.toggle('dark',mode==='dark')).catch(()=>{})
+      original=blocks(await limit(host.getPluginConfig()))
+      name=original[0]?.name||'EV Charger'
+      s=await request('state')
+      if((original[0]?.mode??'off')!==s.hostMode)failure('STALE')
+      draft.address=s.addresses.length===1?s.addresses[0]:''
+      draft.identity=s.identity||draft.identity
+      draw(s.configured?4:0)
+    }catch(e){
+      showError(e)
+      view.innerHTML='<p>Close this window and check the Homebridge UI service. Existing settings have been preserved.</p>'
+    }finally{host.hideSpinner?.()}
+  }
+  window.addEventListener('pagehide',()=>{clearTimeout(refresh);erase();draft.serial=''})
+  host.addEventListener('ready',start,{once:true})
+})()

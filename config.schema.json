@@ -2,7 +2,7 @@
   "pluginAlias": "TeltoCharge",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Private preview. Demo is isolated. An OCPP server can affect automatic charging even with Home controls disabled. Leave OCPP off until commissioning.",
+  "headerDisplay": "Private preview. Use the setup wizard in Homebridge UI. Inspect denies authorization. Keep the car unplugged while setting up.",
   "schema": {
     "type": "object",
     "required": [
@@ -43,5 +43,6 @@
         "maximum": 65535
       }
     }
-  }
+  },
+  "customUi": true
 }

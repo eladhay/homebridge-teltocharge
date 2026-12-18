@@ -27,6 +27,23 @@ If a local copy of Homebridge is already available, set `HOMEBRIDGE_ROOT` to the
 | `npm run demo` | Regenerates the standalone demo from the project sources. |
 | `npm run check` | Checks syntax, schema defaults, lockfile and generated demo, runs source tests, packs and installs offline, then runs Homebridge integration tests against the installed copy. |
 
-The release check uses an empty npm cache for packing and installation. It verifies the packaged file list, compares installed bytes to the source, and checks that WebSocket code resolves from the bundled dependency. Homebridge plugin discovery is limited to the temporary installation. The verifier removes only its own temporary directory.
+The release check uses an empty npm cache for packing and installation. It verifies the packaged file list, compares installed bytes to the source and checks that both WebSocket and [Homebridge Plugin UI](https://github.com/homebridge/plugin-ui-utils) code resolve from the bundled dependencies. Homebridge plugin discovery is limited to the temporary installation. The verifier removes only its own temporary directory. The manifest and verifier deliberately block public distribution.
+
+## Editor and screenshots
+
+The custom editor uses Homebridge UI's existing settings API. The UI server is forked on demand. The bridge writes a reduced status report under private storage. The UI never connects directly to a charger. The tests run a real UI child process with test-only storage. Keep platform edits distinct from private file writes. Re-read both revisions when staging changes and preserve the child bridge block.
+
+For the optional browser pass, use an isolated development installation of Homebridge UI 5.30.2, Playwright and a Chromium browser. Set `HOMEBRIDGE_UI_ROOT` to the Homebridge UI package root, `PLAYWRIGHT_ROOT` to a local Playwright package path if it is outside the module search path, and `CHROME_EXECUTABLE` to a local Chromium executable if needed. Run from the repository root.
+
+```sh
+node tools/check-editor.cjs
+node tools/check-editor.cjs /path/to/empty-preview-directory
+```
+
+The second command also captures the real editor with synthetic state. Inspect the nine PNG files before copying them into `docs/images`. The test uses the installed UI page builder and browser library, a synthetic parent window, a temporary profile and a mock network interface. Browser requests are intercepted locally. It checks the public PEM download, private data isolation, editor flow, automatic status refresh, stale changes and mobile widths. It does not administer a running Homebridge instance. The browser pass is separate from the GitHub matrix.
+
+## Recovery tests
+
+Use `node --test test/recovery*.test.cjs test/native*.test.cjs` for the state machine and encrypted loopback fixtures. Missing or conflicting evidence must never restore authority to stop an unknown session. A matching report can unlock a new owner action. Never restore or replay a pending command. The persisted mode guard can only clear after the required evidence and owner confirmation. Preserve this distinction when extending firmware support.
 
 To retain a local candidate after the checks pass, run `npm pack --offline --ignore-scripts` in the checkout. This creates a local archive. The workflow has read-only repository access and has no deployment or publication step.
