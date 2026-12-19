@@ -14,13 +14,15 @@ Use a maintained Homebridge 2 installation for a new deployment. Homebridge 1.11
 - Keep `connection.json`, `key.pem` and `cert.pem` outside the repository, in the service account’s private `teltocharge` directory under Homebridge storage. Use mode `0700` on that directory and `0600` on each file. Treat password hashes and authorization tags as sensitive. Use a unique, randomly generated credential.
 - Record the current charger settings and a way back before enabling OCPP. Verify plug-in authorization, vehicle scheduling, current limits and behavior when Homebridge is unavailable. Preserve the charger’s own protections.
 
-Native plug and charge allows anyone at the cable to charge on this verified station. The one-use setup permit can change its persistent authorization mode. Check the value by readback, keep the permit files private, and review backup access. Home control still requires an authenticated HAP session.
+Native plug and charge allows anyone at the cable to charge on this verified station. The one-use setup permit can change its persistent authorization mode. An unclaimed change expires after five minutes or when the listener restarts. Cancel expired requests and verify the station before trying again. Keep backups away from older preview installations, which may still act on recently queued permissions. Check the value by readback, keep the permit files private, and review backup access. Home control still requires an authenticated HAP session.
 
 ## Editor and recovery boundary
 
 Use the authenticated Homebridge UI over HTTPS or locally on the server. Any administrator with access to these settings can provision the station, replace its credentials or approve card-free access. The wizard uses Homebridge UI's own child process and request channel. It exposes no additional HTTP service or Start and Stop buttons for real hardware.
 
 Treat the entire private directory and its backups as sensitive. It may contain numbered certificate sets, one previous credential set, a station-bound session record, live status, a mode rollback reference and one-use requests. Keep them together. The wizard returns the generated password once and clears its view after five minutes. A password manager, download folder or clipboard is outside that control.
+
+The HOOBS 5.1.17 backup lab found unencrypted archives with private keys and files surviving interrupted imports. Follow the [restore precautions](docs/HOOBS.md#protect-backups-and-restores).
 
 The HOOBS 5.1.8 and 5.1.17 custom UI handlers log messages. Keep credentials in the private terminal workflow. The embedded guide only opens the bridge form and shows the mode the client reports. Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `UIX_PLUGIN_NAME`), the helper advertises a static page and exits before registering any private routes. The markers select a host integration. Authentication remains the host’s responsibility.
 

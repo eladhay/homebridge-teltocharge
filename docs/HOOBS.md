@@ -33,7 +33,7 @@ Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port an
 
 Continue beyond the demo only on a host that meets both sets of requirements. Use a simulated station for the first test and a single backend for any real charger.
 
-**Protect bridge exports and full backups.** HOOBS can include the entire `teltocharge/` directory in a `.bridge` export or a `.backup` archive, including the private key. Store backups encrypted and never attach them to support requests. Before enabling a restored bridge, verify the installed version, service account, directory ownership and private file permissions. Keep the original and restored listener from running at the same time.
+Read [Protect backups and restores](#protect-backups-and-restores) before exporting or importing a bridge.
 
 On installation or upgrade, reopen the bridge, confirm the **installed version** against the intended package, and check the startup log for that version. An older copy can remain after a failed upgrade. If the wrong version loads or you see an engine mismatch, stop before enabling OCPP.
 
@@ -65,7 +65,17 @@ On installation or upgrade, reopen the bridge, confirm the **installed version**
 ## Enable control or recover
 
 - `manual` requires separate consent for paired Apple Home users and automations. Match **Connection** to `manual` in HOOBS, save, restart and verify again. Pair the bridge in Apple Home with its private HOOBS pairing code. Test from Apple Home with the car app available to confirm power and stop independently.
-- `card` permits cable access on compatible modes. Anyone with physical access may be able to charge. `request` separately queues **one persistent** adjacent change between modes 0, 1 and 2. Record the original value first. Check readback with `status`. `cancel` withdraws an unconsumed request. Use `ack` only after independently confirming an actual reboot and the resulting mode. [Recovery details](INSTALL.md#recover-a-mode-change) explain the required checks.
+- `card` permits cable access on compatible modes. Anyone with physical access may be able to charge. `request` separately queues **one persistent** adjacent change between modes 0, 1 and 2. Record the original value first. An unclaimed request expires at the next listener restart or after five minutes, whichever comes first. Check readback with `status`. `cancel` withdraws an unconsumed request. Use `ack` only after independently confirming an actual reboot and the resulting mode. [Recovery details](INSTALL.md#recover-a-mode-change) explain the required checks.
 - Grants and wallbox changes need fresh bridge and connector reports within 15 seconds. A stale report requires waiting for the next charger update and repeating the review. Read-only offline authorization settings cannot establish what happens during a real outage.
 - Restore any persistent mode changes and verify the original value before using `inspect` to withdraw control. Restore the original OCPP settings in the charger app before selecting `off` in HOOBS. Closing the guide or stopping the bridge cannot stop a real charge or undo a wallbox setting.
 - Use `rotate` before certificate expiration or for a lost password. Save the new password, restart the bridge, import the new root and recheck the connection. `rollback` restores only the previous credentials and requires that earlier password. Neither action resets permissions or the charger. Private files remain under `teltocharge/` in the bridge storage. Do not move keys into the client or remove guard files.
+
+## Protect backups and restores
+
+Treat both the single-bridge export (`.bridge`) and the full backup (`.backup`) as secrets. In the 5.1.17 lab both were unencrypted ZIP files and both included the private key. Only the full backup contained the sample pairing and accessory records. Never attach either archive to a support request.
+
+1. Protect the backup location before exporting. Verify access to the archive itself and store an encrypted copy privately. With a file creation mask of `022`, the lab wrote archives with mode `0644`. Access also depends on the parent directories and their access controls.
+2. Keep the car unplugged and prevent both the old and restored bridge from running during recovery. Have the administrator check the destination **and the import staging directory**. The lab retained extra keys and a queued-request marker from earlier attempts in either location, even with a clean destination after an interrupted import. Use empty, isolated locations and preserve existing data separately for rollback. Avoid changing the hub’s global permissions.
+3. Check each restored file against a known-good copy. Verify ownership by the bridge service account, mode `0700` on `teltocharge/` and `0600` on private files. The lab recreated a directory as `0755` with mask `022`, so the plugin refused it. With mask `077`, the directory and files had the required permissions.
+4. Verify the installed package before enabling the bridge. Both restore paths asked the package manager to reinstall dependencies. The test intercepted these requests. Keep a separate verified installer for a private build.
+5. Start only one bridge. Run `status`, check the station and current mode and cancel expired requests. Independently confirm pairing and the car’s actual behavior before relying on charging again.

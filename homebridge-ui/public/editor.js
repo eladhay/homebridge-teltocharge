@@ -319,7 +319,7 @@
       (s.guard?.acknowledged?msg('Acknowledgment saved. Reconnect within five minutes for an independent mode read.'):
         `${tick('reboot','I verified a physical charger reboot, an unplugged cable and the displayed mode.')}
         ${actions(button('ack','Confirm reboot and mode','',!s.guard?.attempt||!free||!v||!n.rebootRequired))}`))
-    if(s.queued)return box(head+msg(s.queued.expired?'The request expired. Cancel it to continue.':'One change to mode '+html(s.queued.to)+' is queued for up to five minutes. Refresh to check the result.')+
+    if(s.queued)return box(head+msg(s.queued.expired?'The request expired. Cancel it and check the current mode.':'One change to mode '+html(s.queued.to)+' is queued for up to five minutes. Restarting the bridge expires the request. Refresh to check the result.')+
       actions(button('cancel','Cancel queued request')))
     if(!n.verified||n.readOnly||!free||!s.allowDefaultId)return box(head+msg('Changes require a verified writable mode, card-free permission and an unplugged charger reporting Available.'))
     if(n.writeAttempted)return box(head+msg('One request was made on this connection. For another change, reconnect the unplugged charger and confirm a new mode reading.'))

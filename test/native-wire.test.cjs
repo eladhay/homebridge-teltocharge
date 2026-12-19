@@ -15,7 +15,7 @@ const {createSetup}=require(join(root,'lib','setup.js'))
 const {readCommission,commission}=require(join(root,'lib','commission.js'))
 
 test('Synthetic WSS station requires owner consent, a confirmed reboot and a fresh read before rollback',
-  {timeout:30000},async t=>{
+  {timeout:40000},async t=>{
     const storage=fs.mkdtempSync(join(tmpdir(),'telto-native-wire-'))
     const dir=join(storage,'teltocharge')
     fs.mkdirSync(dir,{mode:0o700})
@@ -102,6 +102,34 @@ test('Synthetic WSS station requires owner consent, a confirmed reboot and a fre
     assert.deepEqual(live().native,{state:'verified',value:'0',readOnly:false,verified:true,
       rebootRequired:false,writeAttempted:false})
     assert.deepEqual(requests,['GetConfiguration'])
+    // A backup can contain a still-fresh request that the owner subsequently
+    // cancelled. Restore it alongside the same binding on a new listener.
+    request('0','1')
+    const pending=fs.readFileSync(join(dir,'native-request.json'))
+    stage('cancel',{attempt:snapshot().queued.attempt})
+    assert.equal(snapshot().queued,null)
+    await inbox.return()
+    const disconnected=once(ws,'close')
+    ws.close()
+    await disconnected
+    server.close()
+    requests.length=0
+    save('native-request.json',pending)
+    await connect()
+    await boot()
+    await status('Available')
+    await read('0')
+    // Wait through the normal command tick until the read-only diagnostic.
+    const first=await next()
+    assert.equal(first[2],'GetConfiguration','Restoring an old request must never write to the wallbox')
+    assert.ok(first[3].key.includes('LocalAuthorizeOffline'))
+    send([3,first[1],{unknownKey:first[3].key}])
+    await call('Heartbeat')
+    assert.equal(snapshot().queued.expired,true)
+    assert.equal(snapshot().original,null)
+    assert.equal(snapshot().guard,null)
+    stage('cancel',{attempt:snapshot().queued.attempt})
+    assert.deepEqual(requests,['GetConfiguration','GetConfiguration'])
     request('0','1')
     await write('1','RebootRequired')
     assert.equal(snapshot().original,'0')
@@ -148,7 +176,7 @@ test('Synthetic WSS station requires owner consent, a confirmed reboot and a fre
     assert.equal(snapshot().guard,null)
     assert.equal(snapshot().original,'0')
     assert.throws(()=>request('0','1'))
-    assert.deepEqual(requests,['GetConfiguration','ChangeConfiguration','GetConfiguration',
+    assert.deepEqual(requests,['GetConfiguration','GetConfiguration','ChangeConfiguration','GetConfiguration',
       'GetConfiguration','GetConfiguration','ChangeConfiguration','GetConfiguration'])
     const observed=live().connectorAt
     assert.ok(Number.isSafeInteger(observed) && observed<=live().at)

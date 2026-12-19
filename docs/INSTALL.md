@@ -22,7 +22,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.15.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.16.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -30,7 +30,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.15.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.16.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -50,7 +50,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.15.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.16.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -66,7 +66,7 @@ For a custom plugin path use its supported local package manager and the same ta
 | Create credentials | Writes the local inspection profile immediately. The password is returned once. Store it before closing or waiting five minutes. |
 | Stage settings | Opens a local review. **Back** discards that review. Use **Save to Homebridge** in the review to submit the platform settings. The outer Save button stays disabled. |
 | Apply and stage settings | Applies the private access policy immediately, then stages matching Homebridge settings. A mismatched revision prevents the old listener from approving new starts. Restart the child after saving, even if the visible mode is unchanged. |
-| Set a wallbox mode | Queues one owner-approved request immediately, with a five-minute lifetime. Closing or cancelling the modal does not cancel it. Use Cancel queued request while it is still unclaimed. |
+| Set a wallbox mode | Queues one owner-approved request on the current listener for up to five minutes. Restarting the bridge expires it. Closing or cancelling the modal does not cancel it. Use Cancel queued request while it is still unclaimed. |
 | Stage Off | Save and restart the child to close the listener. This does not stop a car, restore device settings or delete credentials. |
 
 Use one editor at a time. Homebridge replaces the entire platform block, including child metadata. The wizard checks for changes before saving and checks the saved result. Homebridge cannot lock out other editors between these operations. Wait for **Homebridge settings verified**, then close the editor and follow the restart instructions. A save never issues a restart on its own.
@@ -127,6 +127,10 @@ A confirmed Stop suppresses a new unsolicited session on the same cable. The gua
 
 ## Recover a mode change
 
+A queued change belongs to one running bridge. If you restart, upgrade or restore a backup, open **Checks → Access**. Cancel any expired request and check the actual mode before deciding whether to request a new change. An older pilot permission file found at startup cannot authorize a change. Review unexpected leftover files with the administrator before proceeding.
+
+A wallbox may already have applied a change. Cancelling a queued request does not reverse it. A pending reboot check survives restart so you can verify an uncertain result.
+
 The firmware key is `PlugAndChargeNoAuth`. Mode 0 uses authorization. Mode 1 allows charging without authorization. Mode 2 uses [Teltonika's Default ID](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7). The device setting can persist and [can affect charging after a power failure](https://wiki.teltonika-energy.com/images/1/13/Release_note_FW_1.11.6.pdf#page=4). This differs from Level 2 network security.
 
 - Keep the vehicle unplugged. A persistent write requires current manual permission, card-free opt-in, a verified writable key, fresh Available, no session, an explicit adjacent transition and a one-use request. A transition from 0 to 2 needs two separate approvals and a fresh connection between changes. A disconnected, pending or uncertain charger is unsuitable.
@@ -147,7 +151,9 @@ The wizard creates a dedicated public root and a 365-day server certificate with
 
 ## Roll back or remove
 
-Verify the restore into an empty, private location first. An overlay can leave newer files behind. Check the owner, permissions and contents of the entire station directory, including any previous credentials and pending permissions. The service account needs exclusive access. Use `0700` for the directory and `0600` for its files. A copy can change permissions even if every file still matches. The backup can record a plugin version without containing the installer. Verify access to the exact prior package separately.
+Before importing any backup, stop the affected child bridge and keep it stopped until the files and settings have been checked. A host restore can overwrite live storage before it restarts services. If your host automatically restarts the bridge, restore to an isolated destination first. Cancel pending changes before taking a backup. Never start an older build against a backup containing an unreviewed authorization request.
+
+Verify the restore into an empty, private location first. An overlay can leave newer files behind. Check the owner, permissions and contents of the entire station directory, including any previous credentials and pending permissions. The service account needs exclusive access. Use `0700` for the directory and `0600` for its files. A copy can change permissions even if every file still matches. The backup can record a plugin version without containing the installer. Verify access to the exact prior package separately. Check the UI and bridge ports after restoring. Homebridge UI can preserve the destination ports and rewrite JSON formatting.
 
 1. Check the car directly and end any session with the manufacturer’s controls if needed. Unplug once safe.
 2. While OCPP is connected, restore the original wallbox mode in Access and verify it. Restore the previous OCPP and authorization settings in Teltonika and verify normal operation.

@@ -4,7 +4,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.15** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.16** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
 
 **Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -91,7 +91,7 @@ In **Access**, choose whether to allow paired Home users and automations to requ
 
 1. For card-free operation, open **Access** again and read the current mode. Record it. If it is already the intended value, leave it alone.
 2. The supervised EVC121 pilot used **Default ID (2)**. From mode 0, first select **No authorization (1)**. From mode 1 select **Default ID (2)**. Review and authorize each step separately, only with a verified, unplugged **Available** connector.
-3. Wait for readback in **Checks → Access**. Reconnect the child for a new verified boot before a second change. Each request expires after five minutes. Cancel an unconsumed request in Access. A required reboot or uncertain result blocks further automatic authorization until [recovery](docs/INSTALL.md#recover-a-mode-change).
+3. Wait for readback in **Checks → Access**. Reconnect the child for a new verified boot before a second change. An unclaimed request expires after five minutes or when the bridge restarts. Cancel it in Access, confirm the current mode and request a new change only if needed. A required reboot or uncertain result blocks further automatic authorization until [recovery](docs/INSTALL.md#recover-a-mode-change).
 4. To reverse a change, return to the original value one step at a time. Verify the result before removing access. Turning off the plugin alone leaves the device setting in place.
 
 ### 7 · Pair and test in Apple Home
@@ -129,11 +129,11 @@ After a reconnect or child restart, the plugin only recovers a previously issued
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
 | EVC121 firmware 1.16.6 · preview.8 | The driver verified power, Stop and restart from paired Home using Default ID. | Cable already attached and car timer disabled. Mode 1 showed car-initiated charging but refused remote Start and gave no usable session ID in that trial. |
-| Homebridge 2.5.1 · preview.15 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
-| Homebridge 1.11.4 · preview.15 lab | Standard Homebridge libraries on Node 22 and 24, including the HomeKit write path and simulated OCPP. | No physical pairing or wallbox. See the [host dependency notice](SECURITY.md#host-versions). |
-| Homebridge UI 5.30.2 · preview.15 | All seven steps in the signed-in web app, including two saves. Separate checks covered mobile widths and dark mode. | Synthetic transport, charger reports and certificate issuer in the signed-in test. |
-| HOOBS 5.1.8 · preview.15 lab | Extracted server code and Mac client settings components, simulated form save and reopen, terminal guide, demo commands and cache restore. | Unsupported host versions. [Wait before saving](docs/HOOBS.md) and check the saved form. No signed-in hub, network publication, native Matter or live charging test. |
-| HOOBS 5.1.17 test channel · preview.15 lab | The extracted editor opened the guide. The isolated installer, form and demo outlet ran against the embedded bridge on Node 22 and 24. | The lab used a local package and a simulated hub. No managed hub or charger test. |
+| Homebridge 2.5.1 · preview.16 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
+| Homebridge 1.11.4 · preview.16 lab | Standard Homebridge libraries on Node 22 and 24, including the HomeKit write path and simulated OCPP. | No physical pairing or wallbox. See the [host dependency notice](SECURITY.md#host-versions). |
+| Homebridge UI 5.30.2 · preview.16 | Signed in and completed all seven steps through local HTTP, WebSockets and the plugin worker, including certificate creation, two saves and reopening. | Isolated Homebridge UI controllers with a sample account, network interface and station reports. No live service restart. |
+| HOOBS 5.1.8 · preview.16 lab | Extracted server code and Mac client settings components, simulated form save and reopen, terminal guide, demo commands and cache restore. | Unsupported host versions. [Wait before saving](docs/HOOBS.md) and check the saved form. No signed-in hub, network publication, native Matter or live charging test. |
+| HOOBS 5.1.17 test channel · preview.16 lab | The extracted editor, installer, form, demo and backup tools ran in the lab on Node 22 and 24. Read the [restore precautions](docs/HOOBS.md#protect-backups-and-restores). | The lab used a local package and a simulated hub. No managed hub or charger test. |
 
 A fresh plug-in, scheduled wake, actual backend outage, recovery on the wallbox and physical power loss remain unverified on this build. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
 

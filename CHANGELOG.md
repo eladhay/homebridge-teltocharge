@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.16 · Private preview
+
+- Expires queued wallbox mode changes at listener restart. A cancelled request brought back by a backup cannot change the wallbox on the new listener. Review expired requests in Access and cancel them before making a new choice.
+- Checks the original request file identity and ignores pilot permit files inherited at startup or dated before this listener. Stop the affected bridge before importing a backup.
+- Documents unencrypted HOOBS archives, permission checks, leftovers after an interrupted import and the separate installer needed for a private restore.
+
 ## 0.1.0-preview.15 · Private preview
 
 - Adds Homebridge 1.11.4 compatibility for Node 22 and 24 alongside Homebridge 2. Homebridge 2 remains the recommended host. The stable HOOBS 5.1.8 build is outside the supported range.

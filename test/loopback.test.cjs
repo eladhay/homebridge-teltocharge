@@ -243,14 +243,15 @@ test('Native mode uses a short-lived private permit once, over TLS, then admits 
   fs.writeFileSync(file,JSON.stringify({...config,serial,identity,passwordHash,nativeNoAuth:true}),{mode:0o600})
   const messages=[],record=msg=>messages.push(msg)
   const {readBinding,openServer}=require(join(process.env.TELTO_PACKAGE || join(__dirname,'..'),'lib','server.js'))
-  const server=openServer(readBinding(tmp,config),()=>{},{info:record,warn:record,error:record})
+  const active=readBinding(tmp,config)
+  const server=openServer(active,()=>{},{info:record,warn:record,error:record})
   t.after(server.close)
   await server.ready
   const b=server.station
   const data={created:Date.now(),serial,identity,key,from:'0',to:'1'}
   for(const invalid of [{serial:'OTHER'},{identity:'Other'},{created:Date.now()-301000},{key:'Other'},{to:'0'}]){
     fs.writeFileSync(permit,JSON.stringify({...data,...invalid}),{mode:0o600})
-    assert.equal(readBinding(tmp,config).consumeNativePermit('0'),false)
+    assert.equal(active.consumeNativePermit('0'),false)
   }
   fs.writeFileSync(permit,JSON.stringify(data),{mode:0o600})
   const ws=new WebSocket('wss://127.0.0.1:'+port+'/ocpp/'+identity,'ocpp1.6',{ca,auth:identity+':'+password})
@@ -294,9 +295,43 @@ test('Native mode uses a short-lived private permit once, over TLS, then admits 
   assert.equal(b.read().canStop,true)
   assert.equal(messages.some(line=>line.includes('AUTO')),false)
   fs.writeFileSync(permit,JSON.stringify(data),{mode:0o600})
-  assert.equal(readBinding(tmp,config).consumeNativePermit('0'),false)
+  assert.equal(active.consumeNativePermit('0'),false)
   ws.close()
   await once(ws,'close')
+})
+
+test('A pilot permit copied after restart still needs a creation time within the listener lifetime',t=>{
+  const {tmp,dir,passwordHash,serial,identity}=credentials(t)
+  const {readBinding}=require(join(process.env.TELTO_PACKAGE || join(__dirname,'..'),'lib','server.js'))
+  const config={mode:'manual',bindAddress:'127.0.0.1',port:9443}
+  fs.writeFileSync(join(dir,'connection.json'),JSON.stringify({...config,serial,identity,
+    passwordHash,nativeNoAuth:true}),{mode:0o600})
+  const started=Date.now()
+  t.mock.method(Date,'now',()=>started)
+  const active=readBinding(tmp,config)
+  const record=JSON.stringify({serial,identity,from:'0',to:'1',key:'PlugAndChargeNoAuth',created:started})
+  Date.now.mock.mockImplementation(()=>started+1000)
+  active.beginListener()
+  fs.writeFileSync(join(dir,'enable-no-auth.json'),record,{mode:0o600})
+  assert.equal(active.consumeNativePermit('0'),false)
+  assert.equal(fs.existsSync(join(dir,'native-permit-used.json')),false)
+})
+
+test('A pilot permit already on disk at startup cannot authorize a restored listener',t=>{
+  const {tmp,dir,passwordHash,serial,identity}=credentials(t)
+  const {readBinding}=require(join(process.env.TELTO_PACKAGE || join(__dirname,'..'),'lib','server.js'))
+  const config={mode:'manual',bindAddress:'127.0.0.1',port:9443}
+  fs.writeFileSync(join(dir,'connection.json'),JSON.stringify({...config,serial,identity,
+    passwordHash,nativeNoAuth:true,allowDefaultId:true}),{mode:0o600})
+  for (const [name,from,to] of [['enable-no-auth','0','1'],['try-default-id','1','2'],['restore-no-auth','2','1']]) {
+    const file=join(dir,name+'.json')
+    const record=JSON.stringify({serial,identity,from,to,key:'PlugAndChargeNoAuth',created:Date.now()})
+    fs.writeFileSync(file,record,{mode:0o600})
+    const restarted=readBinding(tmp,config)
+    assert.equal(restarted.nextNativeMode(from),null)
+    assert.equal(restarted.consumeNativePermit(from,to),false)
+    assert.equal(fs.readFileSync(file,'utf8'),record)
+  }
 })
 
 test('Default ID and rollback need matching one-use permissions for this station',t=>{
@@ -316,6 +351,7 @@ test('Default ID and rollback need matching one-use permissions for this station
   const trial='try-default-id',restore='restore-no-auth'
   permit(trial,'1','2')
   assert.equal(bind(false).consumeNativePermit('1','2'),false)
+  fs.unlinkSync(join(dir,trial+'.json'))
   const b=bind(true)
   permit(restore,'2','1')
   assert.equal(b.consumeNativePermit('2','1'),false)
