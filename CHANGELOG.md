@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.25 · Private preview
+
+- Requests identification immediately if the wallbox sends queued transaction data first. Allows one extra identity request with a fixed 60-second deadline on these connections. Other connections retain the 20-second deadline.
+- Keeps up to 128 declined start samples in memory across socket reconnects. A retry cannot become a new session just because its timestamp falls within the clock tolerance. A previously issued receipt can still be returned after verification. Stop requires fresh evidence.
+- Records the supervised online plug-in, Home controls, recovery and limits of starting with the bridge offline. The new reconnect handling has simulator coverage only.
+
 ## 0.1.0-preview.24 · Private preview
 
 - Answers an early card-free authorization when an authenticated, opted-in Default ID wallbox waits for a response before reporting Preparing. Requires fresh idle evidence. An authorization alone does not open a session, enable Home Start or cancel a previous Stop.

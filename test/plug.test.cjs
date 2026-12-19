@@ -28,6 +28,29 @@ function wallbox(t,options={}) {
   return {s,sent,attach,at,stamp,call,boot,status,auth,start,stop,ack}
 }
 
+for(const reconnect of [false,true]) {
+  test('An unidentified Start cannot become a new session after boot, reconnect='+reconnect,t=>{
+    const {s,attach,at,boot,start,status,sent,call,stamp}=wallbox(t)
+    const queued={connectorId:1,idTag:'LOCAL',meterStart:30,timestamp:stamp()}
+    assert.equal(call('StartTransaction',queued,'early'),'SecurityError')
+    if (reconnect) attach()
+    at(3000)
+    assert.equal(boot(),'Accepted')
+    assert.equal(call('StartTransaction',queued,'early'),'SecurityError')
+    assert.equal(start('LOCAL',0),'SecurityError')
+    assert.equal(start('local',0),'SecurityError')
+    assert.equal(s.issued,null)
+    assert.equal(s.transaction,null)
+    assert.equal(s.read().canStop,false)
+    assert.deepEqual(sent,[])
+    at(3500)
+    status('Preparing')
+    assert.equal(start('LOCAL',0),'SecurityError')
+    assert.equal(start('LOCAL',3500).idTagInfo.status,'Accepted')
+    assert.equal(s.read().canStop,true)
+  })
+}
+
 test('An empty native tag requires a verified boot and explicit manual no-auth mode',t=>{
   for (const opts of [{manual:false},{plugAndCharge:undefined},{plugAndCharge:'true'},{allowedTags:['CARD']}]) {
     const {s,sent,boot,status,auth,start}=wallbox(t,opts)

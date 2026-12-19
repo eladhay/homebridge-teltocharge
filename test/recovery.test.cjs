@@ -329,6 +329,23 @@ test('A revoked binding denies new starts immediately while retaining Stop for a
   assert.equal(f.sent.length,0)
 })
 
+test('A pre-identity retry of an issued start still needs the original receipt and two live reports',t=>{
+  const f=fixture(t)
+  const payload={connectorId:1,timestamp:f.stamp(),meterStart:12,idTag:'SAMPLE-TAG'}
+  const retry=()=>f.station.receive([2,'again','StartTransaction',payload])
+  f.open()
+  f.station.attach(()=>assert.fail('Unexpected command'))
+  assert.deepEqual(retry(),[4,'again','SecurityError','',{}])
+  assert.equal(f.boot(),'Accepted')
+  assert.deepEqual(retry(),[3,'again',{transactionId:401,idTagInfo:{status:'Accepted'}}])
+  assert.equal(f.station.transaction,null)
+  f.status()
+  assert.equal(f.station.read().canStop,false)
+  f.meter()
+  assert.equal(f.station.read().canStop,true)
+  assert.equal(f.station.transaction.recovered,true)
+})
+
 for (const connection of ['reconnect','process restart']) {
   test('A lost StartTransaction reply on '+connection+' returns the same ID without granting Stop',async t=>{
     const f=fixture(t)

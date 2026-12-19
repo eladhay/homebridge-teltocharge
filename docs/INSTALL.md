@@ -106,8 +106,8 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 | TLS failure | Check Level 2, the selected public root, server IP covered by the certificate, expiry and device time. The public root belongs in Teltonika’s certificate list. The wizard never asks you to trust it system-wide on the phone. |
 | Password too short or sign-in failed | Enter all 40 hex characters without spaces. This is the OCPP password, separate from your Wi-Fi login. Replace credentials if lost. |
 | Identity rejected | Check Device Info for the model and serial. A new wizard profile in inspection can use **Bridge → Correct identity or serial number** before control has been enabled. Restart the child and recheck the original outlet. The bridge requires the corrected serial. Avoid resetting the Home pairing. |
-| Requires authorisation or NFC prompt | Inspect intentionally denies authorization. Check the private permissions, current device mode and the readback in Access. Keep the original method available until card-free operation has been tested. |
-| Home shows No Response | Check the vehicle before tapping again. **Checks** shows connection and session status. A station can refuse a command while connected. Look in the Homebridge child log for a declined or unsupported request. A failed tap may still take effect. |
+| Requires authorisation or NFC prompt | Inspect intentionally denies authorization. Check access permissions, current device mode and the readback in Access. Default ID may still need a live connection. The bridge needs a recent mode check and a timestamped idle reading no more than 15 seconds old to answer an early authorization. A changed or stale report may require the station to ask again. Keep the original method available until card-free operation has been tested. |
+| Home shows No Response | Check the vehicle before tapping again. **Checks** shows connection and session status. A station can refuse a command while connected. Look in the Homebridge child log for a declined or unsupported request. A tap with the connector Available sends no Start. After a reconnect, wait for verified identity, a fresh connector report and the relevant control in Checks. A failed tap may still take effect. |
 | On but no power | Check the car's timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
 | Setup is busy | Close other editors and wait. If interrupted mid-operation, preserve the existing files and have the host administrator inspect the setup lock and backup before continuing. |
 
@@ -135,6 +135,10 @@ Plan an attended test with enough battery headroom, a verified backup, normal el
 If a test fails, return to the previously working setup before depending on overnight charging. Restore the original authorization method and OCPP settings using [the rollback steps](#roll-back-or-remove).
 
 ## Recover a session
+
+If the log says **Transaction message before identification**, the wallbox is connected but still needs to identify itself. It can be uploading an earlier session. The bridge asks for identification, waits up to one minute per such connection and never sends a replacement Start. Reconnecting can take several attempts. Watch the vehicle directly. Use its controls if power starts unexpectedly or Home cannot stop it.
+
+The plugin remembers up to 128 refused start samples in memory on the current listener, using connector, timestamp and initial meter reading. This helps it distinguish retries across socket reconnects. Restarting the child clears that temporary history. An exact match to a previously issued, validated receipt can recover the original transaction number. The number alone never enables Stop.
 
 If Home reports an unsuccessful Start, check the car before tapping again. The bridge remembers the last 128 Home request tags as station-specific hashes in `session.json`. It uses them only to reject delayed requests that might otherwise look like a new card-free session after restart. The bridge refuses a new Home Start if it cannot save the record. Check storage ownership and available space. Keep the record intact.
 

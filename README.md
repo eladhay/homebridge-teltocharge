@@ -4,7 +4,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.24** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.25** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
 
 **Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -133,6 +133,8 @@ When immediate charging is acceptable, plug the vehicle in and watch the car app
 
 **That depends on the station and how the session started.** Apple Home loses control while the bridge is unavailable. The plugin cannot guarantee that an existing charge will continue, that a new cable insertion will be accepted, or that a waiting car will start at its scheduled time.
 
+In one Default ID test with the car timer off, plugging in while the child bridge was down produced an authorization prompt. The driver saw charging begin after the bridge returned. Home had no confirmed session to stop. **Keep the vehicle’s Stop control available.** If you need to charge during an outage, check actual power in the vehicle before leaving it.
+
 Open **Checks → Offline authorization settings** to see the wallbox’s last reported policy. These five settings are read-only. Missing or unsupported values appear as **Unknown**. A value of Enabled does not prove that this car can charge offline. Test each case separately with the car’s own controls available. [Read the outage checklist](docs/INSTALL.md#check-charging-without-the-bridge).
 
 After a reconnect or child restart, open **Checks**. **Session recovered** means a fresh meter sample and active connector report matched a previously issued session. Check **Stop available** separately. The station can report charging even when the bridge cannot stop it. If you see **Request pending**, check the car before taking another action. Use vehicle controls when necessary. The bridge never replays a command. See [recovery and removal](docs/INSTALL.md#recover-a-session).
@@ -141,6 +143,9 @@ After a reconnect or child restart, open **Checks**. **Session recovered** means
 
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
+| EVC121 firmware 1.16.6 and Homebridge 2.5.1 · preview.24 | With the child online and Default ID enabled, a fresh insertion started charging without a card or a Home command. The driver confirmed power and Home Stop. | Timer off. A separate insertion during a child outage waited for authorization. The driver saw power only after the child returned. It took about 2½ minutes to regain a verified idle reading after restart. |
+| Same station and Homebridge · preview.22 | Home started, stopped and restarted charging on the same cable. After a 14-second interruption of the child bridge, fresh status and matching meter data restored Stop. The driver then stopped charging from Home. | A tap while reconnecting sent no command. Continuous power during the interruption was not measured. |
+| Simulated reconnects · preview.25 | A transaction arriving before identification prompted a boot request. A retry within clock tolerance could not open a session. A previously issued receipt still needed fresh evidence to restore Stop. | The revised timing and retry handling await a hardware test. |
 | EVC121 firmware 1.16.6 · preview.8 | The driver verified power, Stop and restart from paired Home using Default ID. | Cable already attached and car timer disabled. Mode 1 showed car-initiated charging but refused remote Start and gave no usable session ID in that trial. |
 | Local OCPP and Homebridge tests · preview.21 | A TLS simulator sent an insertion request after two connector reports with the same time. A later Preparing confirmed one session. Correcting a setup typo twice preserved one cached outlet and rejected the original serial. | Controlled clocks, simulated station and restored Homebridge accessory. No actual plug-in. |
 | Homebridge 2.5.1 · preview.19 | A test HomeKit controller paired with a temporary child over loopback. Tests covered a saved demo, an idle upgrade, Start, Stop, session recovery, restart and rollback with a simulated TLS station. | The test disabled discovery. Apple Home pairing and a live upgrade of this build remain untested. |
@@ -151,7 +156,7 @@ After a reconnect or child restart, open **Checks**. **Session recovered** means
 | HOOBS 5.1.17 test channel · preview.17 lab | On Node 22 and 24, tests covered the editor, installer, terminal setup, credentials, control, restart, recovery and [backups](docs/HOOBS.md#protect-backups-and-restores). | Extracted components with a simulated charger. No managed hub or live station. |
 | HOOBS 5.1.17 test channel · preview.20 and release rehearsal | On Node 22 and 24, the terminal guide recovered after a simulated reboot. Real npm clients installed, upgraded and removed the demo using a local registry. | Extracted components. A failed upgrade could still show success. [Verify the version](docs/HOOBS.md#verify-the-installation) before connecting the charger. |
 
-A fresh plug-in, scheduled wake, actual backend outage, recovery on the wallbox and physical power loss remain unverified on this build. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
+Scheduled wake, reliable charging during an outage and physical power loss remain unverified on this build. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
 
 [Teltonika EVC1 firmware notes](https://wiki.teltonika-energy.com/view/Firmware) · [Default ID](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7) · [OCPP security](https://openchargealliance.org/ocpp-info-whitepapers/ocpp-1-6-security-whitepaper-4th-edition/)
 

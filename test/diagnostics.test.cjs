@@ -3,11 +3,45 @@ const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {join}=require('node:path')
 const root=process.env.TELTO_PACKAGE||join(__dirname,'..')
-const {offlineKeys,diagnostics,connectorAt}=require(join(root,'lib/diagnostics'))
+const {offlineKeys,diagnostics,connectorAt,identification}=require(join(root,'lib/diagnostics'))
 const keys=['LocalAuthorizeOffline','AllowOfflineTxForUnknownId','AuthorizationCacheEnabled',
   'LocalAuthListEnabled','LocalPreAuthorize']
 const empty=Object.fromEntries(keys.map(k=>[k,null]))
 const base=1800000000000
+test('An idle peer has the normal boot deadline, even if it acknowledges the probe',()=>{
+  const frames=[]
+  const check=identification(frame=>frames.push(frame),{warn:assert.fail})
+  check.receive([2,'status','StatusNotification',{}])
+  assert.equal(check.tick(2),true)
+  assert.equal(frames.length,0)
+  assert.equal(check.tick(3),true)
+  check.receive([3,frames[0][1],{status:'Accepted'}])
+  assert.equal(check.tick(19),true)
+  assert.equal(check.tick(20),false)
+  assert.equal(frames.length,1)
+})
+
+for (const kind of ['StartTransaction','StopTransaction','MeterValues']) {
+  test('Before identification, '+kind+' gets only one additional identity probe and a fixed deadline',()=>{
+    const frames=[],warning=[]
+    const check=identification(frame=>frames.push(frame),{warn:s=>warning.push(s)})
+    const report=[2,'queued',kind,{idTag:'SAMPLE-PRIVATE'}]
+    check.receive(report)
+    assert.equal(frames.length,1)
+    check.receive([3,frames[0][1],{status:'Rejected'}])
+    for (let elapsed=1;elapsed<60;elapsed++) {
+      check.receive(report)
+      assert.equal(check.tick(elapsed),true)
+      assert.equal(frames.length,elapsed<20?1:2)
+    }
+    assert.equal(check.tick(60),false)
+    assert.notEqual(frames[0][1],frames[1][1])
+    for(const f of frames) assert.deepEqual(f.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
+    assert.equal(warning.length,2)
+    assert.ok(warning.every(s=>!s.includes('SAMPLE-PRIVATE')))
+  })
+}
+
 function fixture() {
   const frames=[]
   let ms=0

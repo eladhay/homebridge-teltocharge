@@ -60,7 +60,7 @@ function defaultIdWire(t,now) {
     assert.deepEqual(reply.slice(0,2),[3,id])
     return reply[2]
   }
-  async function launch(prepare=true) {
+  async function connect() {
     modeRead=false
     server=openServer({...readBinding(storage,config),port:0,now},()=>{},
       {info:record,warn:record,error:record})
@@ -69,6 +69,14 @@ function defaultIdWire(t,now) {
       {ca,auth:identity+':'+password,handshakeTimeout:3000})
     await once(ws,'open')
     inbox=on(ws,'message',{signal:AbortSignal.timeout(10000)})
+    return server.station
+  }
+  async function raw() {
+    const {value}=await inbox.next()
+    return JSON.parse(value[0].toString())
+  }
+  async function launch(prepare=true) {
+    await connect()
     const boot=await call('BootNotification',{chargePointVendor:'Teltonika',
       chargePointModel:'EVC121',chargePointSerialNumber:serial})
     assert.equal(boot.status,'Accepted')
@@ -86,8 +94,39 @@ function defaultIdWire(t,now) {
     await closed
     server.close()
   }
-  return {launch,disconnect,call,send,next,logs,requests,dir}
+  return {launch,connect,raw,disconnect,call,send,next,logs,requests,dir,serial}
 }
+
+test('A transaction before identification prompts a single boot check before refusal', {timeout:12000},async t=>{
+  const {connect,raw,send,call,next,logs,requests,serial}=defaultIdWire(t)
+  const station=await connect()
+  const tx={connectorId:1,idTag:'LAB-UNVERIFIED',meterStart:0,timestamp:new Date().toISOString()}
+  const start=[2,'early','StartTransaction',tx]
+  send(start)
+  const probe=await raw()
+  assert.equal(probe[0],2)
+  assert.deepEqual(probe.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
+  const denial=[4,'early','SecurityError','',{}]
+  assert.deepEqual(await raw(),denial)
+  send([3,probe[1],{status:'Accepted'}])
+  send(start)
+  assert.deepEqual(await raw(),denial)
+  assert.equal(station.verified,false)
+  assert.equal(station.transaction,null)
+  assert.equal(station.read().canStop,false)
+  assert.equal((await call('BootNotification',{chargePointVendor:'Teltonika',
+    chargePointModel:'EVC121',chargePointSerialNumber:serial})).status,'Accepted')
+  await next('mode')
+  await call('Heartbeat',{})
+  assert.equal(station.nativePlug,true)
+  send([2,'repeat','StartTransaction',tx])
+  assert.deepEqual(await next(),[4,'repeat','SecurityError','',{}])
+  assert.equal(station.issued,null)
+  assert.equal(station.transaction,null)
+  assert.ok(logs.some(line=>line.includes('before identification')))
+  assert.ok(!logs.some(line=>line.includes(tx.idTag)||line.includes(serial)))
+  assert.ok(requests.every(action=>['GetConfiguration','TriggerMessage'].includes(action)))
+})
 
 test('Default ID after a TLS listener restart cannot reuse a refused Home Start tag',
   {timeout:25000},async t=>{

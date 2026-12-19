@@ -146,6 +146,12 @@ const short = (value, size) => typeof value === 'string' && value.length > 0 && 
 const when = t => typeof t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(t)
   ? Date.parse(t) : NaN
 const eventKey = p => JSON.stringify([p.connectorId,when(p.timestamp),p.idTag,p.meterStart,p.reservationId])
+// A retry can have a new call ID or vary the tag's letter case. Keep just
+// the physical event coordinates for this in-memory refusal.
+const sampleKey = p => JSON.stringify([p.connectorId,when(p.timestamp),p.meterStart])
+const validStart = p => p.connectorId===1 && typeof p.idTag==='string' && p.idTag.length<=20 &&
+  Number.isSafeInteger(p.meterStart) && p.meterStart>=0 && Number.isFinite(when(p.timestamp)) &&
+  (p.reservationId===undefined || Number.isSafeInteger(p.reservationId))
 const remember = (map,key,value) => {
   if (map.size >= 128) map.delete(map.keys().next().value)
   map.set(key,value)
@@ -183,6 +189,10 @@ class Station {
     this.change=change
     this.counter=0
     this.transactions=new Map()
+    // This listener can outlive several socket attempts. An event refused
+    // before identification is not a fresh insertion on the next socket,
+    // even if its timestamp falls inside the boot clock-skew allowance.
+    this.unidentifiedStarts=new Map()
     this.homeTags=new Map((saved?.homeTags??[]).map(key=>[key,true]))
     this.grantEpoch=0
     this.blocked=false
@@ -551,6 +561,15 @@ class Station {
       this.finish('unknown','new boot')
       reply=[3,id,{status:this.verified?'Accepted':'Rejected',currentTime:this.iso(),interval:60}]
     } else if (!this.verified) {
+      if (action==='StartTransaction' && validStart(payload) &&
+          !this.unidentifiedStarts.has(sampleKey(payload)))
+        remember(this.unidentifiedStarts,sampleKey(payload),true)
+      reply=error('SecurityError')
+    } else if (action==='StartTransaction' && validStart(payload) && this.validTag(payload.idTag) &&
+        this.unidentifiedStarts.has(sampleKey(payload)) &&
+        !this.matchesReceipt(payload)) {
+      // A previously issued, independently validated receipt is the sole
+      // exception. Never promote the retry or invent a transaction ID.
       reply=error('SecurityError')
     } else {
       try {
@@ -745,10 +764,8 @@ class Station {
 
   start(p,heldAt) {
     this.waitingBlocked=true
-    check(p.connectorId===1 && this.validTag(p.idTag) && Number.isSafeInteger(p.meterStart) && p.meterStart>=0)
-    check(p.reservationId===undefined || Number.isSafeInteger(p.reservationId))
+    check(validStart(p) && this.validTag(p.idTag))
     const t=when(p.timestamp)
-    check(Number.isFinite(t))
     const key=eventKey(p)
     if (this.matchesReceipt(p)) return {transactionId:this.issued.id,idTagInfo:info(true)}
     if (this.transactions.has(key)) {
