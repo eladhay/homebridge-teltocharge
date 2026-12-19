@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.0-preview.23 · Private diagnostic preview
+
+- Reports whether the wallbox requested authorization or a transaction before connector confirmation. Logs when that request is released, expires or meets another idle report. Includes authorization results for deferred requests. Keeps identifiers and message content private. Charging decisions are unchanged.
+
 ## 0.1.0-preview.22 · Private preview
 
 - Shows recovered sessions, pending commands and Stop availability separately in Homebridge. The HOOBS terminal guide also reports recovery.

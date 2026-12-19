@@ -443,3 +443,26 @@ test('Tied cable reports cannot turn a stale mode or a contrary status into perm
     assert.ok(f.actions().every(a=>a==='GetConfiguration'),end)
   }
 })
+
+test('Card-free diagnostics distinguish a held authorization from a held transaction without logging identifiers',t=>{
+  for (const kind of ['Authorize','StartTransaction']) for(const end of ['expired','idle','released']) {
+    const f=fixture(t)
+    const report=status=>f.call('StatusNotification',{status,connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
+    f.tick()
+    f.answer(read('2'))
+    f.tick(31000)
+    report('Available')
+    const id='SENSITIVE_CALL',tag='SENSITIVE_TAG'
+    if(kind==='Authorize')f.auth(id,tag)
+    else f.start(id,tag)
+    f.answer(read('2'))
+    assert.equal(f.result(id),undefined)
+    assert.ok(f.logs.includes('Card-free '+kind+' held for connector evidence.'))
+    if(end==='expired')f.tick(12000)
+    if(end==='idle')report('Available')
+    if(end==='released'){f.tick(200);report('Preparing')}
+    assert.ok(f.logs.includes('Card-free '+kind+' '+end+'.'))
+    assert.equal(f.result(id)[0],end==='released'?3:4)
+    assert.ok(!f.logs.join('').includes('SENSITIVE'))
+  }
+})
