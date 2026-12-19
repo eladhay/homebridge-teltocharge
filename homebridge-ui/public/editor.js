@@ -46,6 +46,13 @@
       ${rows.join('')}
       <small>Missing, unsupported or timed-out readings stay unknown. This check leaves all five settings unchanged.</small></details>`
   }
+  function sessionLine(l) {
+    const session=l.session?(l.recovered?'Session recovered':'Session confirmed'):
+      l.connector==='Charging'?'Charger reports charging':'No confirmed session'
+    const control=l.pending?'Request pending':l.canStop?'Stop available':
+      l.session||l.connector==='Charging'?'Stop unavailable':l.canStart?'Start available':'Controls idle'
+    return session+' · '+control
+  }
   function problem(s) {
     const l=s.live
     if(!s.configured)return 'Create the local connection in Security first.'
@@ -62,13 +69,15 @@
     })[l.error]
     if(!l.authenticated)return 'Waiting for TeltoCharge. Complete Save & Connect in the phone app. Check that the charger and server share a subnet.'
     if(!l.identified)return 'Connected. Waiting for a matching charger model and serial number.'
+    if(l.pending)return 'Waiting for the charger to confirm the last action. Avoid another tap. Check the car directly.'
     if(l.native.rebootRequired)return 'Card-free authorization is blocked. Review the pending change in Access before relying on this charger.'
-    if(s.nativeNoAuth && l.native.state==='failed')return 'Unable to read card-free mode. Reconnect for a new check. Start is blocked. A known active session can still be stopped.'
+    if(s.nativeNoAuth && l.native.state==='failed')return 'Unable to read card-free mode. Start is blocked. '+
+      (l.canStop?'Stop is available.':'Stop is unavailable. Use the car to stop if needed.')+' Reconnect for a new check.'
     if(s.nativeNoAuth && ['checking','writing','verifying'].includes(l.native.state))return 'Checking the card-free setting. Wait for the verified result before continuing.'
     if(l.connector==='Unknown')return 'No fresh connector report yet. A network connection alone does not confirm charging status.'
     if(['Faulted','Unavailable','Reserved'].includes(l.connector))return 'The connector is unavailable. Check the Teltonika app and resolve the condition before testing.'
-    if(l.uncertain || (l.connector==='Charging'&&!l.canStop&&s.mode==='manual'))return 'The session is uncertain. Use the car to stop if needed. The plugin will not guess a transaction ID.'
-    if(l.pending)return 'Waiting for the charger to confirm the last action. Avoid another tap.'
+    if(s.mode==='manual' && l.session && !l.canStop)return 'Stop is unavailable for this session. Use the vehicle controls to stop and confirm power has dropped.'
+    if(l.uncertain || (l.connector==='Charging'&&!l.session&&s.mode==='manual'))return 'The session is uncertain. Use the car to stop if needed. The plugin will not guess a transaction ID.'
     if(l.connector!=='Available'&&s.mode==='inspect')return 'Inspect refuses charging. Unplug the car and wait for Available before enabling controls.'
     if(l.connector==='Available'&&connectorAge(l)>15000)return waitForStatus
     return ''
@@ -114,7 +123,7 @@
         failure('STALE')
     }
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor,saveReviewed};return}
+  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,sessionLine,offlineDiagnostics,isHoobsEditor,saveReviewed};return}
 
   const host=window.homebridge
   const $=id=>document.getElementById('tc-'+id)
@@ -299,7 +308,7 @@
         statusRow('Charger identity','Teltonika EVC121 · model and serial',ok,ok?'Verified':'Waiting')+
         statusRow('Connector 1',connectorLabel(l),ok&&label!=='Unknown'&&connectorAge(l)<=15000,label))+
       box(`<div class="split"><strong>${s.mode==='manual'?'Apple Home control':'Inspection only'}</strong>${button('refresh','Refresh','inline')}</div>
-        <p>${l.session?'Session confirmed':l.connector==='Charging'?'Charger reports charging':'No confirmed session'} · ${l.canStop?'Stop available':l.canStart?'Start available':'Controls idle'}</p>
+        <p>${sessionLine(l)}</p>
         <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>`,'panel')+
       msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
       offlineDiagnostics(ok?l.offlineSettings:null)+
@@ -352,7 +361,7 @@
       box(`<ol><li>After saving, choose <strong>Plugin Actions → Set Up Child Bridge</strong> if needed. Enable <strong>Use Child Bridge</strong>, save and restart the parent once.</li>
        <li>Open <strong>Plugin Actions → Child Bridge Config</strong> for the pairing QR code. Keep the code private.</li>
        <li>In Apple Home, tap <strong>+ → Add Accessory</strong>, scan the child QR and choose a room for <strong>${html(name)}</strong>.</li></ol>`)+
-      msg(s.mode==='manual'&&s.aligned&&s.child&&!problem(s)?'Test only when immediate charging is acceptable. Check the vehicle before each tap.':'Controls are not ready. Finish inspection, enable access and save the matching configuration first.','attention')+
+      msg(s.mode==='manual'&&s.aligned&&s.child?(problem(s)||'Test only when immediate charging is acceptable. Check the vehicle before each tap.'):'Controls are not ready. Finish inspection, enable access and save the matching configuration first.','attention')+
       box(`<h3>Confirm the first session</h3><p>When ready, plug in and check the car. A card-free session may open automatically. If none opens and Checks shows Start available, tap On once. Verify power in the car. When Stop is available, tap Off once and confirm delivery stops.</p>
       <p><strong>On</strong> can mean the car is waiting. <strong>In Use</strong> follows a fresh Charging report. A failed tap may still complete. Use the vehicle controls if needed.</p>`)+
       actions(go(5,'Access'),go(4,'View live checks','primary'))

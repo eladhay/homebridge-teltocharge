@@ -40,6 +40,13 @@ Previews require `private: true` and no publish configuration. The allowlist in 
 
 Review all tracked files and history, private data risks, supported host evidence and rollback before changing the manifest. Run the complete verification suite on the final clean revision. Check the exact packed archive in an isolated installation and dry run. Compare the resulting SHA-512 integrity against the registry after publication. Keep public source, release tag and archive on the same version. A new version requires another explicit review.
 
+## Respond to a faulty release
+
+1. Treat unexpected starts, failed Stops, unauthorized access and exposed credentials as urgent. Pause promotion and direct owners to [safe recovery](docs/INSTALL.md#roll-back-or-remove). Use [private reporting](SECURITY.md#reporting-an-issue) for security concerns. Track routine defects with a sanitized example. Never ask someone to charge a car to reproduce a fault.
+2. Record the impact, plugin and Node versions, station model and firmware, and whether the report covers a simulation or hardware. For Homebridge, record the bridge and UI versions, child status and whether pairing survived. For HOOBS, record hub and client versions, installation result and actual loaded version. Track each report's link or reference, date, status and next check privately.
+3. Flag the affected release with the impact and recovery steps. When warranted, [deprecate the exact npm version](https://docs.npmjs.com/deprecating-and-undeprecating-packages-or-package-versions/) with a clear warning. Installed copies still need attention. Follow the [npm unpublish policy](https://docs.npmjs.com/policies/unpublish/). Never reuse a published version.
+4. Add a regression test. Approve a fresh patch number in `tools/distribution.cjs` and `test/release.test.cjs`, keeping the exact version check. Update the manifest, lockfile and versioned links. Run the [distribution checks](#distribution-checks) and test upgrade and rollback. After publication, verify registry integrity and the running version, then update release notes and affected reports.
+
 ## Editor and screenshots
 
 The custom editor uses Homebridge UI's existing settings API. The UI server is forked on demand. The bridge writes a reduced status report under private storage. The UI never connects directly to a charger. The tests run a real UI child process with test-only storage. Keep platform edits distinct from private file writes. Re-read both revisions when staging changes and preserve the child bridge block.

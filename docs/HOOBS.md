@@ -13,6 +13,8 @@ The lab used the JavaScript components on macOS. A managed hub install, native m
 
 **After a disconnect**, the tested HOOBS 5.1.17 accessory list could still show the last power state. Fresh HomeKit reads returned unavailable. Check the vehicle and the current connection in `status` before relying on a dashboard reading.
 
+**After reconnecting**, check the age of the connector report. **Session recovered yes** means fresh connector and meter reports matched a previously tracked session. **Stop available** is shown separately. If it says **no**, use the vehicle controls when needed. If a request is pending, check the car before any further action. Confirm power in the vehicle app.
+
 The terminal guide handles private credentials and permissions. The client manages the bridge. Some clients show the four configuration fields directly. If the client loads the plugin’s custom page, use **Show bridge fields**. This asks the host to show the form. The page itself cannot provision a station, save a configuration or read credentials.
 
 <img src="images/setup-hoobs.png" alt="TeltoCharge setup guide for the HOOBS lab, with terminal demo and bridge form steps" width="660">

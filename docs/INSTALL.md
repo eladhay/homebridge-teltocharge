@@ -11,7 +11,7 @@ For a HOOBS lab, follow the [separate HOOBS steps](HOOBS.md) for the terminal se
 The wizard checks file ownership and Unix permissions as soon as you open it. Use macOS or Linux with one service account for Homebridge and the UI. That account must own the storage directory. Choose a real directory that other users and groups cannot write to. Native Windows lacks the ownership check used by the wizard. The standalone HTML demo works independently of these requirements.
 
 1. Verify the Homebridge and Node versions, the plugin installation directory and that `openssl version` works on the service account’s PATH. The first test host used Homebridge 2.5.1, Homebridge UI 5.30.2 and LibreSSL 3.3.6. Use Homebridge 2 for new installations, with Node 22.12 or later on the 22 line, Node 24 or Node 26. On an existing Homebridge 1.11.4 host, use Node 22.12+ on the 22 line or Node 24 and review the [host dependency notice](../SECURITY.md#host-versions).
-2. Save a Homebridge backup using the UI and verify that it is readable and restorable. Keep an independent private copy of the existing plugin version and the whole `teltocharge` directory, if present. Confirm that the backup includes the child bridge settings and pairing data. Never upload a production backup with a bug report.
+2. Resolve pending commands and cancel unclaimed changes before taking a backup. Save a Homebridge backup using the UI and verify that it is readable and restorable. Keep an independent private copy of the existing plugin version and the whole `teltocharge` directory, if present. Confirm that the backup includes the child bridge settings and pairing data. Never upload a production backup with a bug report.
 3. Record the original charger settings on the owner's device. Include the OCPP server, security profile, root certificate, authorization mode, plug-in behavior and existing limits. A station already controlled by another operator needs a plan to restore that service. Do not overwrite it as an experiment.
 4. Check local reachability. The charger initiates an encrypted connection to a stable private IPv4 address on the same subnet. Bluetooth is used by the phone app. Avoid interface wildcards, guest isolation, internet exposure and forwarding. Use an authenticated Homebridge UI over HTTPS or locally on the bridge. Do not enter setup secrets over untrusted HTTP.
 
@@ -69,9 +69,9 @@ For a custom plugin path use its supported local package manager and the same ta
 **For an existing dedicated child on Homebridge 2.5.1 with UI 5.30.2**
 
 1. Verify a restorable backup and keep the previous installer. Resolve pending commands and confirm the car is idle and unplugged. Check that the plugin has exactly one child and no scheduled restart during maintenance. The plugin menu can act on every child of the same plugin.
-2. In **Plugins → TeltoCharge → ⋯**, choose **Stop Child Bridge**. Wait for the old child process to exit. A button response or a Down indicator can arrive first. A parent restart can bring the child back. If you cannot confirm which child stopped, pause the upgrade.
+2. In **Plugins → TeltoCharge → ⋯**, choose **Stop Child Bridge**. Confirm the old child process has exited and its OCPP listener has closed. A button response or a Down indicator can arrive first. A parent restart can bring the child back. Pause if you cannot confirm the correct child remains stopped.
 3. Install the update in the same place. Choose **Start Child Bridge** if it is still stopped. Look for a new process ID and a fresh child startup log with the expected plugin version. Confirm the child is online and paired, then check the original outlet, secure connection and other bridges. If installation requires a parent restart, plan that interruption separately.
-4. If only the plugin and its private state need rolling back, keep other bridges running. Compare the TeltoCharge configuration and pairing with your backup first. If either changed, investigate before proceeding. Restore the previous package and its matching station directory while this child is stopped. Replacing the entire host configuration, pairing store or accessory cache can erase newer changes on other bridges.
+4. If you need to [restore a trusted version](#restore-a-trusted-version), keep other bridges running. Compare the TeltoCharge configuration and pairing with your backup first. If either changed, investigate before proceeding. Replacing the entire host configuration, pairing store or accessory cache can erase newer changes on other bridges.
 
 **Existing charger profile.** Upgrade only when idle and unplugged with a verified backup. Keep the platform, serial and child bridge identity unchanged. Restart the child when the new version is installed. Existing profiles use their current key, certificate and password hash. The editor opens Checks and never silently reissues credentials. If you have an external issuer or use a DNS name, retain the original trusted URL and root. Automatic replacement is limited to wizard-created profiles.
 
@@ -107,7 +107,7 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 | Password too short or sign-in failed | Enter all 40 hex characters without spaces. This is the OCPP password, separate from your Wi-Fi login. Replace credentials if lost. |
 | Identity rejected | Check Device Info for the model and serial. A new wizard profile in inspection can use **Bridge → Correct identity or serial number** before control has been enabled. Restart the child and recheck the original outlet. The bridge requires the corrected serial. Avoid resetting the Home pairing. |
 | Requires authorisation or NFC prompt | Inspect intentionally denies authorization. Check the private permissions, current device mode and the readback in Access. Keep the original method available until card-free operation has been tested. |
-| Home shows No Response | Check the vehicle before tapping again. The plugin refuses ambiguous commands. Unsupported Start can briefly show an error while readings remain fresh. Use Checks to distinguish rejection from disconnection. |
+| Home shows No Response | Check the vehicle before tapping again. **Checks** shows connection and session status. A station can refuse a command while connected. Look in the Homebridge child log for a declined or unsupported request. A failed tap may still take effect. |
 | On but no power | Check the car's timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
 | Setup is busy | Close other editors and wait. If interrupted mid-operation, preserve the existing files and have the host administrator inspect the setup lock and backup before continuing. |
 
@@ -138,11 +138,13 @@ If a test fails, return to the previously working setup before depending on over
 
 If Home reports an unsuccessful Start, check the car before tapping again. The bridge remembers the last 128 Home request tags as station-specific hashes in `session.json`. It uses them only to reject delayed requests that might otherwise look like a new card-free session after restart. The bridge refuses a new Home Start if it cannot save the record. Check storage ownership and available space. Keep the record intact.
 
-Older builds lack this history. When upgrading, end any session, unplug the car and resolve any pending Home command first. When downgrading, restore the storage snapshot taken with the earlier build. A newer session record can prevent an older build from starting.
+Older builds lack this history. Before changing versions, resolve pending Home commands, end any session and unplug the car. A newer session record can prevent an older build from starting. [Restoring an older snapshot](#restore-a-trusted-version) loses any newer request history.
 
 After a disconnect the plugin discards live authority. The local recovery record is only a candidate. It must contain a transaction issued by this plugin for this station less than 48 hours ago. After authenticated identification, the plugin requires a timestamped active connector status and a current matching meter sample, both from the new connection and less than 30 seconds old. An old meter reading, unknown identifier or fresh charging status alone cannot grant Stop. Conflicts block further starts until an unambiguous cable boundary.
 
-If recovery succeeds, **Checks** reports Stop available. Only a new authenticated Home action can send it. If evidence is missing, use the car's own controls and verify the result independently. Home may retain a stale tile. A Home write waits up to 6.5 seconds. An accepted Start may still produce a matching transaction within 30 seconds on that connection. No automatic command retry is issued.
+In **Checks**, **Session recovered** means the bridge matched the transaction. You can still see **Stop unavailable** if the station previously reported Stop as unsupported for that session. Use the car's controls if Stop is unavailable or the session is uncertain. Even when **Stop available** appears, only a new authenticated Home action sends the request. Confirm the result in the car.
+
+Home may retain a stale tile. A Home write waits up to 6.5 seconds. An accepted Start may still produce a matching transaction within 30 seconds on that connection. No automatic command retry is issued.
 
 The bridge may repeat its read-only status and meter queries twice within the recovery window. A matching transaction retry can receive the original reply after a lost response. Repeating a reply cannot establish authority to stop the session. Conflicting status, including a late Finishing report, requires new evidence.
 
@@ -176,12 +178,25 @@ The wizard creates a dedicated public root and a 365-day server certificate with
 
 ## Roll back or remove
 
-Before importing any backup, stop the affected child bridge and keep it stopped until the files and settings have been checked. A host restore can overwrite live storage before it restarts services. If your host automatically restarts the bridge, restore to an isolated destination first. Cancel pending changes before taking a backup. Never start an older build against a backup containing an unreviewed authorization request.
+**Check the vehicle first.** Stop any session with the vehicle controls, confirm zero power and unplug when safe. Pause any Home automations for this outlet. Stopping the bridge neither guarantees that charging stops nor reverses a persistent wallbox setting.
 
-Verify the restore into an empty, private location first. An overlay can leave newer files behind. Check the owner, permissions and contents of the entire station directory, including any previous credentials and pending permissions. The service account needs exclusive access. Use `0700` for the directory and `0600` for its files. A copy can change permissions even if every file still matches. The backup can record a plugin version without containing the installer. Verify access to the exact prior package separately. Check the UI and bridge ports after restoring. Homebridge UI can preserve the destination ports and rewrite JSON formatting.
+**Unexpected Start, failed Stop or suspected unauthorized access.** Avoid further Home commands. [Stop the affected child](#keep-the-original-pairing) and keep it stopped. If the plugin is suspect or unavailable, use the manufacturer's controls or authorized support to check and restore the station's recorded settings. Keep the car unplugged until the result is clear. [Report security concerns privately](../SECURITY.md#reporting-an-issue).
 
-1. Check the car directly and end any session with the manufacturer’s controls if needed. Unplug once safe.
-2. While OCPP is connected, restore the original wallbox mode in Access and verify it. Restore the previous OCPP and authorization settings in Teltonika and verify normal operation.
-3. For a temporary disable use **Recovery guide → Stage Off**, then save and restart the dedicated child. Preserve the pairing.
-4. To go back a version, keep the car unplugged. Restore the previous private directory and matching configuration and package from the verified backup together. Older builds may be unable to interpret rotated certificate slots or the new recovery records. Review any old one-use permissions before starting. Recheck the prior setup before relying on it.
-5. Only after verifying the previous workflow, remove a retired plugin using the host’s normal management tool. Keep backups private. Never post the pairing code, real connection details, native permits, vehicle data, keys or logs publicly.
+### Return to charging without the plugin
+
+If you have no trusted earlier installation, return to your previous charging setup. This applies to first-time users of 0.1.0. Do not install a private preview as a downgrade.
+
+1. If the plugin is trusted and connected, cancel unclaimed changes. If you changed the wallbox mode, [restore and verify the recorded value](#recover-a-mode-change) in Access while OCPP is still connected. Restore the previous OCPP and authorization settings in Teltonika.
+2. For a planned pause with a trusted plugin, choose **Recovery guide → Stage Off**, save and restart the dedicated child. Keep its pairing. If the child was isolated because of a suspected fault, leave it stopped.
+3. Verify normal charging under supervision before relying on the previous setup or removing a retired plugin through the host's management tool. Uninstall can leave private files behind.
+
+### Restore a trusted version
+
+Use this path only with the exact earlier installer and its verified backup. Leave unchanged wallbox settings alone. If they changed during the upgrade, verify the settings required by the previous installation before reconnecting.
+
+1. Resolve pending commands. [Stop the same child](#keep-the-original-pairing) before importing files. Preserve the newer private state separately. A host restore can overwrite live storage before restarting services. Never start a second bridge with the same identity.
+2. Test the restore in an empty private directory with automatic restarts prevented. An overlay can leave newer files behind. Check the complete `teltocharge` directory, credential sets and one-use permissions. Never start an older build with an unreviewed authorization request. A backup may list a version without including its installer.
+3. While the child remains stopped, restore the previous package and matching private directory together. Older builds may reject rotated certificate slots or newer recovery records. Check ownership by the service account, directory mode `0700` and file mode `0600` after copying. Review only the affected TeltoCharge settings. Check the UI and bridge ports if using a host restore, which can preserve destination ports and reformat JSON.
+4. If the original pairing is missing or data differs unexpectedly, leave the child stopped for review. Never reset or pair a duplicate. Otherwise start that child and verify the loaded version, original paired outlet, secure connection and other bridges. Check charging with the owner present before resuming automations.
+
+Keep backups private. Never post the pairing code, real connection details, native permits, vehicle data, keys or logs publicly.

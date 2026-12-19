@@ -135,11 +135,11 @@ async function verify(browser){
     assert.ok(!JSON.stringify(blocks).includes(secret))
     assert.ok(!JSON.stringify(blocks).includes('SAMPLE-TEST-000'))
     blocks[0]._bridge={username:'02:01:02:03:04:05',port:51931};save()
-    const report=(v='1',connector='Available')=>bridgeFiles(join(storage,'teltocharge'),setup.state().revision).publishStatus({
+    const report=(v='1',connector='Available',extra={})=>bridgeFiles(join(storage,'teltocharge'),setup.state().revision).publishStatus({
       listening:true,authenticated:true,identified:true,connector,connectorAt:Date.now(),nativeActive:setup.state().nativeNoAuth,
       offlineSettings:{LocalAuthorizeOffline:true,AllowOfflineTxForUnknownId:false,LocalAuthListEnabled:false,
         AuthorizationCacheEnabled:null,LocalPreAuthorize:null},
-      native:{value:v,readOnly:false,verified:true,state:'verified'}
+      native:{value:v,readOnly:false,verified:true,state:'verified'},...extra
     })
     report()
     await reload();await click('step-3')
@@ -194,7 +194,21 @@ async function verify(browser){
       }
       assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'mobile overflow '+id)
     }
-    await click('step-1')
+    for(const [extra,line,note] of [
+      [{session:true,pending:true},'Session confirmed · Request pending',/Avoid another tap/],
+      [{session:false,uncertain:true},'Charger reports charging · Stop unavailable',/session is uncertain/],
+      [{session:true,recovered:true},'Session recovered · Stop unavailable',/Use the vehicle controls/],
+      [{session:true,recovered:true,canStop:true},'Session recovered · Stop available',/Verify each change/]
+    ]){
+      report('2','Charging',extra)
+      await reload();await click('step-4')
+      const text=await el('#tc').innerText()
+      assert.ok(text.includes(line),line)
+      assert.match(text,note)
+      if(extra.session)assert.doesNotMatch(text,/session is uncertain/)
+      assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'mobile session status')
+    }
+    report('2');await reload();await click('step-1')
     await fill('name','A cancelled name');await click('stage-current')
     await reload();await click('step-1')
     assert.notEqual(await el('#tc-name').inputValue(),'A cancelled name')

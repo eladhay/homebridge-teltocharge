@@ -126,7 +126,7 @@ test('A direct Default ID Start on tied cable reports waits for a newer Preparin
   {timeout:20000},async t=>{
     // Keep wall timestamps deterministic while the real TLS listener and poll timer run.
     let wall=Math.floor(Date.now()/1000)*1000
-    const {launch,call,send,next,requests}=defaultIdWire(t,()=>wall)
+    const {launch,call,send,next,requests,logs}=defaultIdWire(t,()=>wall)
     const station=await launch(false)
     const stamp=()=>new Date(Math.floor(wall/1000)*1000).toISOString()
     const status=value=>({connectorId:1,status:value,errorCode:'NoError',timestamp:stamp()})
@@ -166,4 +166,7 @@ test('A direct Default ID Start on tied cable reports waits for a newer Preparin
     await call('Heartbeat',{})
     assert.equal(station.transaction,transaction)
     assert.equal(requests.includes('RemoteStartTransaction'),false)
+    assert.equal(logs.filter(line=>line==='Session start confirmed.').length,1)
+    assert.equal(logs.filter(line=>line==='Start receipt repeated. No new session was authorized.').length,1)
+    assert.ok(!logs.join(' ').includes('LAB-DEFAULT'))
   })

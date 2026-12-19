@@ -14,6 +14,25 @@ const {readBinding}=require(join(root,'lib/server'))
 // The real editor callbacks and binding reader share only disposable storage.
 // All interface data and charger reports are synthetic. No listener is opened.
 const station={address:'192.168.31.14',port:9443,identity:'Lab-CP-1',serial:'SYNTHETIC_SERIAL'}
+
+test('The setup report exposes a recovery flag only for a known session on an identified connection',t=>{
+  const {start,publish,state,writeLive}=fixture(t)
+  start()
+  const status={session:true,recovered:true,connector:'Charging',canStop:false}
+  for(const report of [publish,writeLive]){
+    report(status)
+    const l=state().live
+    assert.equal(l.recovered,true)
+    assert.equal(l.canStop,false)
+    for(const patch of [{session:false},{authenticated:false},{identified:false},{listening:false},
+      {recovered:1},{recovered:undefined},{error:'disconnected'}]){
+      report({...status,...patch})
+      assert.equal(state().live.recovered,false)
+    }
+  }
+  writeLive({...status,at:Date.now()-16000})
+  assert.equal(state().live,null)
+})
 const child={username:'02:10:AA:BB:CC:99',pin:'222-33-444'}
 const plugin={platform:'TeltoCharge',mode:'inspect',bindAddress:station.address,
   port:station.port,name:'Sample Charger',_bridge:child}

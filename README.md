@@ -4,7 +4,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.21** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.22** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
 
 **Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -133,7 +133,7 @@ When immediate charging is acceptable, plug the vehicle in and watch the car app
 
 Open **Checks → Offline authorization settings** to see the wallbox’s last reported policy. These five settings are read-only. Missing or unsupported values appear as **Unknown**. A value of Enabled does not prove that this car can charge offline. Test each case separately with the car’s own controls available. [Read the outage checklist](docs/INSTALL.md#check-charging-without-the-bridge).
 
-After a reconnect or child restart, the plugin only recovers a previously issued session after a matching fresh meter sample and active connector report. Without that evidence, Home may show On while Stop is unavailable. Use the vehicle controls. No command is replayed. See [recovery and removal](docs/INSTALL.md#recover-a-session).
+After a reconnect or child restart, open **Checks**. **Session recovered** means a fresh meter sample and active connector report matched a previously issued session. Check **Stop available** separately. The station can report charging even when the bridge cannot stop it. If you see **Request pending**, check the car before taking another action. Use vehicle controls when necessary. The bridge never replays a command. See [recovery and removal](docs/INSTALL.md#recover-a-session).
 
 ## What has been tested
 

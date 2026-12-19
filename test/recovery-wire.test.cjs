@@ -23,7 +23,7 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
   const save=(name,data)=>fs.writeFileSync(join(dir,name),data,{mode:0o600})
   const logs=[],record=line=>logs.push(line)
   let server,ws,frames,port,sequence=0
-  const snapshots=[]
+  const snapshots=[],reports=[]
   t.after(()=>{
     ws?.terminate()
     server?.close()
@@ -36,8 +36,13 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
   async function launch() {
     // Ask the OS for an unused port on loopback in this disposable fixture.
     const binding=readBinding(storage,config)
-    server=openServer({...binding,port:0},()=>{},{info:record,warn:record,error:record})
+    function publishStatus(data) {
+      reports.push(data)
+      binding.publishStatus(data)
+    }
+    server=openServer({...binding,port:0,publishStatus},()=>{},{info:record,warn:record,error:record})
     port=await server.ready
+    assert.equal(live().recovered,false)
   }
   const send=frame=>ws.send(JSON.stringify(frame))
   async function next() {
@@ -46,11 +51,11 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
   }
   function live() {
     const data=JSON.parse(fs.readFileSync(join(dir,'live.json'),'utf8'))
+    assert.equal(data.recovered,reports.at(-1).recovered)
     snapshots.push(data)
     return data
   }
-  async function call(action,payload) {
-    const id='mock-'+(++sequence)
+  async function call(action,payload,id='mock-'+(++sequence)) {
     send([2,id,action,payload])
     const reply=await next()
     assert.deepEqual(reply.slice(0,2),[3,id])
@@ -77,16 +82,25 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
     for (let i=0;i<100 && server.station.verified;i++) await new Promise(resolve=>setTimeout(resolve,10))
     assert.equal(server.station.verified,false)
     assert.equal(live().canStop,false)
+    assert.equal(live().recovered,false)
   }
   await launch()
   await connect()
   await status('Preparing')
   assert.equal((await call('Authorize',{idTag})).idTagInfo.status,'Accepted')
-  const result=await call('StartTransaction',{connectorId:1,idTag,meterStart:15,timestamp:stamp()})
+  const start={connectorId:1,idTag,meterStart:15,timestamp:stamp()}
+  const result=await call('StartTransaction',start,'mock-start')
   assert.equal(result.idTagInfo.status,'Accepted')
+  assert.equal(logs.at(-1),'Session start confirmed.')
+  async function retry() {
+    assert.deepEqual(await call('StartTransaction',start,'mock-start'),result)
+    assert.equal(logs.at(-1),'Start receipt repeated. No new session was authorized.')
+  }
   const {transactionId}=result
+  await retry()
   await status('Charging')
   assert.equal(live().canStop,true)
+  assert.equal(live().recovered,false)
   for (const restart of [false,true]) {
     await disconnect()
     if (restart) {
@@ -94,8 +108,13 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
       await launch()
     }
     await connect()
+    // An identical receipt survives a fresh boot, but cannot restore authority.
+    await retry()
+    assert.equal(live().session,false)
+    assert.equal(live().recovered,false)
     await status('Charging')
     assert.equal(live().canStop,false)
+    assert.equal(live().recovered,false)
     await assert.rejects(server.station.write(false),/unconfirmed/)
     const probe=await next()
     assert.deepEqual(probe.slice(2),['TriggerMessage',{requestedMessage:'MeterValues',connectorId:1}])
@@ -106,9 +125,11 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
       timestamp:new Date(Date.now()+offset).toISOString(),sampledValue:[{value:'27',context:'Trigger'}]}]})
     await sample(-60000)
     assert.equal(live().canStop,false)
+    assert.equal(live().recovered,false)
     await sample(0)
     assert.equal(live().canStop,true)
     assert.equal(live().session,true)
+    assert.equal(live().recovered,true)
     assert.equal(server.station.transaction.recovered,true)
   }
   // The only actual command in the entire exchange follows this fresh write.
@@ -118,12 +139,18 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
   assert.deepEqual(request.slice(2),['RemoteStopTransaction',{transactionId}])
   send([3,request[1],{status:'Accepted'}])
   await call('StopTransaction',{transactionId,meterStop:28,timestamp:stamp()})
+  assert.equal(live().recovered,false)
   await status('Finishing')
   await pending
   assert.equal(live().session,false)
   assert.equal(live().canStop,false)
   await disconnect()
 
+  assert.equal(logs.filter(line=>line==='Session start confirmed.').length,1)
+  for (const report of reports) {
+    assert.equal(typeof report.recovered,'boolean')
+    if (report.recovered) assert.ok(report.authenticated && report.identified && report.session)
+  }
   for (const data of snapshots) {
     assert.equal(typeof data.at,'number')
     assert.match(data.revision,/^[0-9a-f]{64}$/)

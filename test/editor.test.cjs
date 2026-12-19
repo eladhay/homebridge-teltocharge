@@ -7,7 +7,7 @@ const {tmpdir}=require('node:os')
 const {fork}=require('node:child_process')
 const {once}=require('node:events')
 const root=process.env.TELTO_PACKAGE||join(__dirname,'..')
-const {build,blocks,problem,ready,connectorLabel,offlineDiagnostics,isHoobsEditor,saveReviewed}=require(join(root,'homebridge-ui/public/editor.js'))
+const {build,blocks,problem,ready,connectorLabel,sessionLine,offlineDiagnostics,isHoobsEditor,saveReviewed}=require(join(root,'homebridge-ui/public/editor.js'))
 
 test('Save compares both snapshots again and preserves the exact child through the host round trip',async()=>{
   const original=[{platform:'homebridge-teltocharge.TeltoCharge',name:'Original',mode:'off',
@@ -130,6 +130,25 @@ test('The editor preserves child settings and prevents a stale or unconfirmed ma
   assert.match(problem({...state,live:null}),/No recent/)
   assert.match(problem({...state,live:{...live,native:{},connector:'Charging'}}),/uncertain/)
   assert.equal(ready({...state,live:{...live,native:{verified:true}}}),true)
+})
+
+test('Checks distinguishes a pending command, a recovered session and a missing Stop control',()=>{
+  const s={aligned:true,configured:true,child:true,mode:'manual',nativeNoAuth:true}
+  const live={listening:true,authenticated:true,identified:true,connector:'Charging',session:true,
+    native:{verified:true,state:'verified'},canStop:false}
+  const message=patch=>problem({...s,live:{...live,...patch}})
+  assert.match(message({pending:true}),/Waiting for the charger/)
+  assert.match(message({pending:true,uncertain:true,session:false}),/Waiting for the charger/)
+  assert.match(message({recovered:true}),/Stop is unavailable/)
+  assert.doesNotMatch(message({}),/uncertain|guess/)
+  assert.match(message({session:false}),/uncertain/)
+  assert.equal(message({canStop:true,recovered:true}),'')
+  assert.equal(sessionLine({...live,pending:true}),'Session confirmed · Request pending')
+  assert.equal(sessionLine({...live,recovered:true}),'Session recovered · Stop unavailable')
+  assert.equal(sessionLine({...live,canStop:true,recovered:true}),'Session recovered · Stop available')
+  assert.equal(sessionLine({...live,session:false,recovered:true}),'Charger reports charging · Stop unavailable')
+  assert.match(message({native:{state:'failed'}}),/Stop is unavailable/)
+  assert.match(message({canStop:true,native:{state:'failed'}}),/Stop is available/)
 })
 
 test('A recent bridge update cannot refresh an old connector reading in the editor',t=>{

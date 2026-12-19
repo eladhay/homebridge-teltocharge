@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.22 · Private preview
+
+- Shows recovered sessions, pending commands and Stop availability separately in Homebridge. The HOOBS terminal guide also reports recovery.
+- Distinguishes a new Start from a repeated receipt, including a Start held for a fresh connector report. Keeps transaction IDs out of status and logs.
+- Separates first-time removal from a trusted downgrade and explains how to respond to a faulty release.
+
 ## 0.1.0-preview.21 · Private preview
 
 - Waits up to 12 seconds for a distinct connector report when a card-free request follows Available and Preparing with the same timestamp. The bridge sends no automatic Start.

@@ -134,6 +134,19 @@ test('The HOOBS handoff contains only platform fields. Credentials and public ro
   assert.equal(runtime('inspect').hash.toString('hex'),digest(Buffer.from(secret,'hex')))
 })
 
+test('Terminal status keeps a recovered transaction separate from Stop availability',async t=>{
+  const {run,start,publish}=fixture(t)
+  await start()
+  publish({session:true,recovered:true,connector:'Charging',canStop:false})
+  const {output}=await run('status')
+  assert.match(output,/Session recovered yes/)
+  assert.match(output,/Stop available no/)
+  publish({session:true,recovered:false,connector:'SuspendedEV',canStop:true})
+  const later=await run('status')
+  assert.match(later.output,/Session recovered no/)
+  assert.match(later.output,/Stop available yes/)
+})
+
 test('Control requires consent and a fresh connector from the exact running profile, including after prompts',async t=>{
   const {run,start,setup,runtime,publish,live}=fixture(t)
   await start()
