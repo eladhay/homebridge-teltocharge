@@ -1,5 +1,12 @@
 # Changes
 
+## 0.1.0
+
+- Check the session and request Start or Stop from a single Apple Home outlet. A car waiting for its timer can have an open session with no power draw.
+- Set up a local OCPP 1.6J connection in Homebridge UI, download the public root and verify the station before giving Home access. Card-free charging requires a separate opt-in.
+- Try the offline simulator without a charger. After a disconnect, the plugin waits for fresh status and matching transaction evidence before it can recover Stop. It never replays an old command.
+- See [tested configurations and limitations](README.md#what-has-been-tested) before enabling OCPP. Check plug-in charging, scheduled charging and backend outages with your own car. This release supports Homebridge only.
+
 ## 0.1.0-preview.26 · Private preview
 
 - Targets Homebridge only. All HOOBS references below describe unsupported lab experiments with simulated chargers.

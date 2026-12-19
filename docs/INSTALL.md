@@ -6,7 +6,7 @@ Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the n
 
 **Use Homebridge only.** HOOBS is unsupported. The [HOOBS lab notes](HOOBS.md) cover simulator experiments. Do not point a second backend at an installed station.
 
-## Install the private preview
+## Install on Homebridge
 
 ### Prepare a backup
 
@@ -17,48 +17,21 @@ The wizard checks file ownership and Unix permissions as soon as you open it. Us
 3. Record the original charger settings on the owner's device. Include the OCPP server, security profile, root certificate, authorization mode, plug-in behavior and existing limits. A station already controlled by another operator needs a plan to restore that service. Do not overwrite it as an experiment.
 4. Check local reachability. The charger initiates an encrypted connection to a stable private IPv4 address on the same subnet. Bluetooth is used by the phone app. Avoid interface wildcards, guest isolation, internet exposure and forwarding. Use an authenticated Homebridge UI over HTTPS or locally on the bridge. Do not enter setup secrets over untrusted HTTP.
 
-### Get the package
+### Use the plugin manager
 
-Use a reviewed private tarball from the project owner. To build it yourself from a private checkout, follow [Development](../DEVELOPMENT.md) to prepare the locked dependencies and Homebridge libraries, then run the following in the repository.
+1. Sign in to Homebridge UI. Open **Plugins**, search for `homebridge-teltocharge` and confirm the project link points to [eladhay/homebridge-teltocharge](https://github.com/eladhay/homebridge-teltocharge). The UI may show an npm maintainer’s username.
+2. Choose **Install**. If the host requests a restart for discovery, choose a suitable time for the interruption. A fresh installation opens no listener until configured. You can [try the demo](../README.md#try-it-without-a-charger) with OCPP disabled.
 
-```sh
-npm run check
-npm pack --offline --ignore-scripts
-```
+### Install with npm on a managed Mac
 
-The result is `homebridge-teltocharge-0.1.0-preview.26.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
-
-### Check the package on an isolated host
-
-The following creates a disposable plugin directory. Run it on a development host with Homebridge installed.
+If the UI manages your plugins, skip this section. For a manually managed server, check that `npm root -g` under the service installation points to the directory Homebridge actually searches. Use the account authorized to manage that installation. Install one copy only.
 
 ```sh
-lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.26.tgz
-```
-
-To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
-
-```json
-{
-  "platform": "TeltoCharge",
-  "name": "EV Charger",
-  "mode": "demo"
-}
-```
-
-A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --strict-plugin-resolution` once that isolated configuration exists. A CLI-only process lacks the graphical setup wizard. Use the offline HTML example if you do not need a Homebridge lab.
-
-### Install on a managed Mac
-
-Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
-
-```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.26.tgz
+npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.1.0
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
-For a custom plugin path use its supported local package manager and the same tarball. Do not install duplicate copies. If the UI needs a restart for discovery, plan for that interruption. The plugin initially has no listener.
+For a custom plugin directory, use its normal package manager. Continue with Plugin Config in the UI. A standalone terminal process lacks the graphical onboarding wizard.
 
 ### Configure the child bridge
 
@@ -111,7 +84,8 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 | Requires authorisation or NFC prompt | Inspection denies authorization. Even with Default ID, check that the child is online and verify permissions and wallbox mode in Access. Early authorization needs a recent mode check and a timestamped idle reading no more than 15 seconds old. Keep the original authorization method available. |
 | Charging after reconnection but Stop unavailable | Check power in the car and use the vehicle controls. A station can begin charging before the bridge can match a session. Do not send another Start. |
 | Home shows No Response | Check the vehicle before tapping again. **Checks** shows connection and session status. A station can refuse a command while connected. Look in the Homebridge child log for a declined or unsupported request. A tap with the connector Available sends no Start. After a reconnect, wait for verified identity, a fresh connector report and the relevant control in Checks. A failed tap may still take effect. |
-| On but no power | Check the car's timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
+| The car is full but Home still shows On | The session can remain open at the charge limit. Check the car’s power reading. Tap Off once only if you want to end that session. |
+| Waiting at zero power | Check the car’s timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
 | Setup is busy | Close other editors and wait. If interrupted mid-operation, preserve the existing files and have the host administrator inspect the setup lock and backup before continuing. |
 
 ## Check charging without the bridge
@@ -161,7 +135,7 @@ A confirmed Stop suppresses a new unsolicited session on the same cable, even ac
 
 On preview.25, an online plug-in after Stop went from **Available** to **SuspendedEV** without **Preparing** and was declined. The next plug-in reported Preparing and succeeded.
 
-**Preview.26 lab only.** With card-free permission and verified Default ID, a new transaction request can qualify after consecutive Available and SuspendedEV reports on the same connection. The reports must be in time order and no more than 15 seconds old. The reports alone cannot start a session. If a session is missing, check the vehicle and connector before taking further action.
+**Tested with a simulated station only.** With card-free permission and verified Default ID, a new transaction request can qualify after consecutive Available and SuspendedEV reports on the same connection. The reports must be in time order and no more than 15 seconds old. The reports alone cannot start a session. If a session is missing, check the vehicle and connector before taking further action.
 
 ## Recover a mode change
 
@@ -197,7 +171,7 @@ The wizard creates a dedicated public root and a 365-day server certificate with
 
 ### Return to charging without the plugin
 
-If you have no trusted earlier installation, return to your previous charging setup. This applies to first-time users of 0.1.0. Do not install a private preview as a downgrade.
+If you have no trusted earlier installation, return to your previous charging setup. This applies to first-time users of 0.1.0. Avoid downgrading to an unpublished test build.
 
 1. If the plugin is trusted and connected, cancel unclaimed changes. If you changed the wallbox mode, [restore and verify the recorded value](#recover-a-mode-change) in Access while OCPP is still connected. Restore the previous OCPP and authorization settings in Teltonika.
 2. For a planned pause with a trusted plugin, choose **Recovery guide → Stage Off**, save and restart the dedicated child. Keep its pairing. If the child was isolated because of a suspected fault, leave it stopped.

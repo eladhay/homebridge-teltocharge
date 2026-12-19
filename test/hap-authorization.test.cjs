@@ -135,6 +135,15 @@ test('HAP dispatcher checks each connection and waits for confirmed charger stat
   const transactionId=tx.transactionId
   call('MeterValues',{connectorId:1,transactionId,
     meterValue:[{timestamp:station.iso(),sampledValue:[{value:'10',context:'Trigger'}]}]})
+  // A vehicle at its charge limit can pause without ending the session.
+  // This is also how some cars wait for a timer. Keep a deliberate Stop
+  // available and never infer a full battery or end the session on a pause.
+  assert.deepEqual(await tile.read(),[true,true])
+  ms+=1000
+  status('SuspendedEV')
+  assert.deepEqual(await tile.read(),[true,false])
+  assert.equal(station.read().canStop,true)
+  assert.equal(sent.length,1)
   const stop=write(second,0)
   await stillPending(stop)
   assert.deepEqual(sent[1].slice(2),['RemoteStopTransaction',{transactionId}])

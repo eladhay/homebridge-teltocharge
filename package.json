@@ -1,7 +1,6 @@
 {
   "name": "homebridge-teltocharge",
-  "version": "0.1.0-preview.26",
-  "private": true,
+  "version": "0.1.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/eladhay/homebridge-teltocharge.git"
@@ -63,5 +62,9 @@
     "homebridge-ui/server.js",
     "homebridge-ui/public/*",
     "docs/images/setup-*.png"
-  ]
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
 }

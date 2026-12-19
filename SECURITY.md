@@ -1,6 +1,6 @@
 # Security and physical control
 
-This private preview is for a single charger on a trusted network. Use the offline simulator to evaluate the controls. A successful simulation establishes how the software handles a given message sequence. Only a supervised test can establish how a particular wallbox and car behave.
+This plugin is for a single charger on a trusted network. Use the offline simulator to evaluate the controls. A successful simulation establishes how the software handles a given message sequence. Only a supervised test can establish how a particular wallbox and car behave.
 
 ## Host versions
 

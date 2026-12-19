@@ -1,6 +1,6 @@
 # Contributing
 
-This is a private development preview. Keep changes focused on charging status and manual session control. Preserve the vehicle’s schedule and the wallbox’s electrical configuration.
+Keep changes focused on charging status and manual session control. Preserve the vehicle’s schedule and the wallbox’s electrical configuration.
 
 1. Follow [Development](DEVELOPMENT.md) for a local test environment. Reproduce the behavior with a synthetic station before changing the runtime.
 2. Add a regression test for the observed event order. For command changes, assert both the number of physical requests the simulator would receive and the HomeKit state before and after confirmation. Include interrupted and delayed replies.

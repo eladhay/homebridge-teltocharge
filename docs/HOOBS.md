@@ -1,4 +1,4 @@
-# HOOBS lab notes
+# HOOBS lab notes for TeltoCharge 0.1.0
 
 **HOOBS is unsupported.** Use [Homebridge](INSTALL.md) for a real charger. These experiments use a simulated station, sample credentials and disposable storage. Keep working hubs on their supported software. Do not force installation, replace the runtime, change channels or point a charger at this experiment.
 
