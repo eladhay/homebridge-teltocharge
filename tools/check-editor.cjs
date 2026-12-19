@@ -171,15 +171,27 @@ async function verify(browser){
     assert.equal(routes['/state']().queued.to,'2')
     await click('step-5');await click('cancel')
     assert.equal(routes['/state']().queued,null)
+    assert.equal(routes['/state']().original,null)
+    assert.doesNotMatch(await el('#tc').innerText(),/Before the first guided change attempt/)
     await click('step-6');await capture('home')
     theme.mode='dark'
     await page.setViewportSize({width:350,height:1500})
     report('2');await reload()
     await el('#tc.dark').waitFor()
     await capture('dark')
+    // An inherited profile can have earlier history outside the setup guide.
+    fs.writeFileSync(join(storage,'teltocharge','original-mode.json'),JSON.stringify({value:'1'}),{flag:'wx',mode:0o600})
+    await reload()
     for(const id of [0,1,2,3,4,5,6]){
       await click('step-'+id)
       if(id===4) await el('#tc-offline summary').click()
+      if(id===5){
+        const details=await el('#tc').innerText()
+        assert.match(details,/Before the first guided change attempt, the charger reported mode 1/)
+        assert.match(details,/Earlier settings may differ/)
+        assert.match(details,/Default ID · mode 2/)
+        assert.doesNotMatch(details,/Original recorded mode/)
+      }
       assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'mobile overflow '+id)
     }
     await click('step-1')

@@ -312,7 +312,8 @@
     if(!s.nativeNoAuth||s.mode!=='manual')return ''
     const n=s.live?.native||{},v=n.value,free=ready(s)
     const head=`<h3>Wallbox authorization</h3><p>${v?html(modes[v])+' · mode '+html(v):'No confirmed reading'}${n.readOnly?' · read only':''}</p>
-      <small>${s.original!==null?'Original recorded mode '+html(s.original)+'. ':''}${s.live?.nativeActive?'Card-free authorization is active.':'Card-free authorization has not been confirmed.'}</small>`
+      <small>${s.live?.nativeActive?'Card-free authorization is active.':'Card-free authorization has not been confirmed.'}</small>
+      ${s.original!==null?'<p class="hint">Before the first guided change attempt, the charger reported mode '+html(s.original)+'. Earlier settings may differ. For rollback, check your own record from before setup.</p>':''}`
     if(s.guard||n.rebootRequired) return box(head+
       (s.guard?.attempt?`<p>Requested change from mode ${html(s.guard.from)} to mode ${html(s.guard.to)}.</p>`:'')+
       msg('The mode change needs verification. Check the charger and follow its approved reboot procedure if required. A Homebridge restart alone cannot prove a charger reboot.','attention')+

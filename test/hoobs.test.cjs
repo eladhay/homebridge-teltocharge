@@ -78,6 +78,34 @@ test('A terminal is required for setup. Help and the simulator have no storage o
   assert.match(lines.join('\n'),/Stop requested.*On no.*\nStart requested.*On yes/)
 })
 
+test('The first guided change records its starting mode independently of pilot changes',async t=>{
+  const {start,run,publish,file,bridge,live}=fixture(t)
+  await start()
+  publish()
+  await run('manual',...operator,'MANUAL')
+  const reading=value=>({native:{value,verified:true,readOnly:false,state:'verified'}})
+  publish(reading('2'))
+  await run('card',...operator,'CARD')
+  // Pilot files do not prove the result of earlier device writes.
+  for (const [name,from,to] of [['native-permit-used.json','0','1'],['default-id-used.json','1','2']]) {
+    fs.writeFileSync(file(name),JSON.stringify({from,to}),{flag:'wx',mode:0o600})
+  }
+  const listener=bridge()
+  const idle={listening:true,authenticated:true,identified:true,connector:'Available',connectorAt:Date.now()}
+  listener.publishStatus({...idle,...reading('2')})
+  assert.equal(live().original,null)
+  assert.doesNotMatch((await run('status')).output,/first guided|original wallbox/i)
+  await run('request',...operator,'1','REQUEST 2 TO 1')
+  assert.equal(listener.claim('2','1'),true)
+  listener.publishStatus({...idle,...reading('1')})
+  const {output}=await run('status')
+  assert.equal(live().original,'2')
+  assert.match(output,/Before the first guided change attempt, the charger reported mode 2/)
+  assert.match(output,/Earlier settings may differ/)
+  assert.match(output,/Wallbox mode 1 +\| +Verified yes/)
+  assert.doesNotMatch(output,/original wallbox mode/i)
+})
+
 test('The HOOBS handoff contains only platform fields. Credentials and public root are separate',async t=>{
   const {run,start,setup,runtime,storage}=fixture(t)
   await denied('CONSENT',run('setup','yes'))

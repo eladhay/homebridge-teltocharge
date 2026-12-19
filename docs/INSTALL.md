@@ -24,7 +24,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.19.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.20.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -32,7 +32,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.19.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.20.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -52,7 +52,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.19.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.20.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -65,6 +65,13 @@ For a custom plugin path use its supported local package manager and the same ta
 3. Reopen **Plugin Config → Checks** and confirm the secure listener is running before changing OCPP. After connecting the charger and choosing access, use **Plugin Actions → Child Bridge Config** to see the child’s pairing QR code. Pair the child once.
 
 ### Keep the original pairing
+
+**For an existing dedicated child on Homebridge 2.5.1 with UI 5.30.2**
+
+1. Verify a restorable backup and keep the previous installer. Resolve pending commands and confirm the car is idle and unplugged. Check that the plugin has exactly one child and no scheduled restart during maintenance. The plugin menu can act on every child of the same plugin.
+2. In **Plugins → TeltoCharge → ⋯**, choose **Stop Child Bridge**. Wait for the old child process to exit. A button response or a Down indicator can arrive first. A parent restart can bring the child back. If you cannot confirm which child stopped, pause the upgrade.
+3. Install the update in the same place. Choose **Start Child Bridge** if it is still stopped. Look for a new process ID and a fresh child startup log with the expected plugin version. Confirm the child is online and paired, then check the original outlet, secure connection and other bridges. If installation requires a parent restart, plan that interruption separately.
+4. If only the plugin and its private state need rolling back, keep other bridges running. Compare the TeltoCharge configuration and pairing with your backup first. If either changed, investigate before proceeding. Restore the previous package and its matching station directory while this child is stopped. Replacing the entire host configuration, pairing store or accessory cache can erase newer changes on other bridges.
 
 **Existing charger profile.** Upgrade only when idle and unplugged with a verified backup. Keep the platform, serial and child bridge identity unchanged. Restart the child when the new version is installed. Existing profiles use their current key, certificate and password hash. The editor opens Checks and never silently reissues credentials. If you have an external issuer or use a DNS name, retain the original trusted URL and root. Automatic replacement is limited to wizard-created profiles.
 
@@ -146,6 +153,8 @@ A confirmed Stop suppresses a new unsolicited session on the same cable. The gua
 A queued change belongs to one running bridge. If you restart, upgrade or restore a backup, open **Checks → Access**. Cancel any expired request and check the actual mode before deciding whether to request a new change. An older pilot permission file found at startup cannot authorize a change. Review unexpected leftover files with the administrator before proceeding.
 
 A wallbox may already have applied a change. Cancelling a queued request does not reverse it. A pending reboot check survives restart so you can verify an uncertain result.
+
+**Which mode should I restore?** Use your own record of the working setup you want to recover. The guide records the mode it read just before the first change it attempted with this profile. If a previous installation already selected mode 2, the guide may show 2 even when the charger originally used 0. This history cannot tell you which setting preceded an older installation or whether a requested change succeeded. Verify the current mode on the charger before making another change.
 
 The firmware key is `PlugAndChargeNoAuth`. Mode 0 uses authorization. Mode 1 allows charging without authorization. Mode 2 uses [Teltonika's Default ID](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7). The device setting can persist and [can affect charging after a power failure](https://wiki.teltonika-energy.com/images/1/13/Release_note_FW_1.11.6.pdf#page=4). This differs from Level 2 network security.
 

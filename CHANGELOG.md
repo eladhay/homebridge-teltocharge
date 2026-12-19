@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.20 · Private preview
+
+- Distinguishes the mode before the first guided change from the charger’s earlier settings. Homebridge and HOOBS show the current reading separately. Use your own record when choosing a rollback target.
+- Adds steps for checking child shutdown and the newly loaded plugin version. Explains how to protect changes on other bridges during a rollback.
+- Leaves session handling, access rules, network behavior and stored profiles unchanged.
+
 ## 0.1.0-preview.19 · Private preview
 
 - Keeps delayed Home requests separate from card-free charging after a bridge restart. Before sending Start, the plugin saves a station-specific hash of the request tag. It retains up to 128 hashes and stores no raw Home tags.
