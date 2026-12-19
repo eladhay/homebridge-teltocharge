@@ -24,7 +24,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.17.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.18.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -32,7 +32,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.17.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.18.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -52,7 +52,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.17.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.18.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 

@@ -173,7 +173,9 @@ test('Cable access, one adjacent change, cancellation and real reboot acknowledg
   assert.equal(setup.state().nativeNoAuth,true)
   publish(reported)
   await denied('CHECK_MODE',run('request',...operator,'1'))
-  await run('request',...operator,'2','REQUEST 1 TO 2')
+  const requested=await run('request',...operator,'2','REQUEST 1 TO 2')
+  assert.match(requested.output,/Keep this bridge running/)
+  assert.match((await run('status')).output,/Keep this bridge running/)
   assert.equal(live().queued.to,'2')
   await denied('PENDING',run('rotate'))
   await denied('STALE',run('cancel','BRIDGE',()=>{
@@ -189,11 +191,19 @@ test('Cable access, one adjacent change, cancellation and real reboot acknowledg
   bridge().writeNativeGuard(guard)
   publish({native:{value:'2',rebootRequired:true,state:'rebootRequired'}})
   await denied('REBOOT',run('ack',...operator,'1'))
-  await run('ack',...operator,'2','ACK')
+  assert.match((await run('status')).output,/before using ack/)
+  const ack=await run('ack',...operator,'2','ACK')
   assert.ok(live().guard.acknowledged)
+  const pending=(await run('status')).output
+  for (const text of [ack.output,pending]) {
+    assert.match(text,/Reconnect the dedicated bridge within five minutes of ack/)
+    assert.match(text,/Verified yes/)
+  }
+  assert.doesNotMatch(pending,/before using ack/)
   assert.equal(bridge().ackNativeReboot(guard,'2'),true)
   bridge().writeNativeGuard(null)
   publish(reported)
+  assert.doesNotMatch((await run('status')).output,/within five minutes of ack/)
   await denied('CONSENT',run('inspect',...operator,'no'))
   await run('inspect',...operator,'REVIEWED','INSPECT')
   assert.equal(setup.state().nativeNoAuth,false)

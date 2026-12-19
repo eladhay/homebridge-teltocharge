@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.0-preview.18 · Private preview
+
+- Distinguishes a pending mode change from a confirmed reboot in the HOOBS terminal guide. It now explains when to keep the bridge running and when to reconnect within five minutes for a fresh mode reading.
+- Explains how to check an installed HOOBS package and what to do if the catalog entry or configuration form is missing.
+
 ## 0.1.0-preview.17 · Private preview
 
 - Retires the saved demo outlet when the real listener starts. Existing charger accessories retain their own identities.
