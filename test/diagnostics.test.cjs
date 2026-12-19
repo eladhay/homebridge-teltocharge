@@ -42,6 +42,105 @@ for (const kind of ['StartTransaction','StopTransaction','MeterValues']) {
   })
 }
 
+function identityTrace() {
+  const frames=[],lines=[]
+  const write=line=>lines.push(line)
+  const check=identification(frame=>frames.push(frame),{info:write,warn:write})
+  return {check,frames,lines}
+}
+
+for(const [outcome,answer] of [
+  ['accepted',id=>[3,id,{status:'Accepted'}]],
+  ['rejected',id=>[3,id,{status:'Rejected'}]],
+  ['not implemented',id=>[3,id,{status:'NotImplemented'}]],
+  ['not implemented',id=>[4,id,'NotImplemented','PRIVATE',{}]],
+  ['not supported',id=>[4,id,'NotSupported','PRIVATE',{}]],
+  ['protocol error',id=>[4,id,'ProtocolError','PRIVATE',{detail:'PRIVATE'}]],
+  ['protocol error',id=>[3,id,{status:'Accepted'},'PRIVATE']],
+  ['protocol error',id=>[3,id,{status:'PRIVATE'}]]
+]) {
+  const reply=answer('id')
+  const type=reply[0]===4?'CALLERROR':reply.length===3?'CALLRESULT':'malformed reply'
+  test('A matching probe '+type+' reports '+outcome+' once, without identifying the peer',()=>{
+    const {check,frames,lines}=identityTrace()
+    check.tick(3)
+    const id=frames[0][1]
+    check.receive(answer('PRIVATE'))
+    check.receive(answer(id))
+    check.receive(answer(id))
+    assert.equal(check.tick(20),false)
+    assert.equal(lines.filter(s=>s.includes('probe 1 '+outcome)).length,1)
+    assert.ok(lines.some(s=>s.includes('without BootNotification')))
+    assert.ok(lines.every(s=>!s.includes(id)&&!s.includes('PRIVATE')&&!s.includes('identified.')))
+    assert.equal(frames.length,1)
+  })
+}
+
+test('An accepted trigger followed by pre-boot traffic and a rejection keeps both outcomes separate',()=>{
+  const {check,frames,lines}=identityTrace()
+  check.tick(3)
+  check.receive([3,frames[0][1],{status:'Accepted'}])
+  check.receive([2,'PRIVATE','StartTransaction',{}])
+  assert.equal(check.tick(20),true)
+  check.receive([3,frames[1][1],{status:'Rejected'}])
+  assert.equal(check.tick(60),false)
+  assert.ok(lines.some(s=>s.includes('probe 1 accepted')&&s.includes('Waiting for BootNotification')))
+  assert.ok(lines.some(s=>s.includes('probe 2 rejected')))
+  assert.ok(lines.every(s=>!s.includes('expired')))
+})
+
+test('A silent first probe expires before the retry, and its late reply cannot answer the second probe',()=>{
+  const {check,frames,lines}=identityTrace()
+  check.tick(3)
+  check.receive([2,'PRIVATE','MeterValues',{}])
+  assert.equal(check.tick(20),true)
+  check.receive([3,frames[0][1],{status:'Accepted'}])
+  assert.equal(check.tick(60),false)
+  assert.equal(frames.length,2)
+  for (const order of [1,2]) {
+    assert.equal(lines.filter(s=>s.includes('probe '+order+' sent')).length,1)
+    assert.equal(lines.filter(s=>s.includes('probe '+order+' expired without a reply')).length,1)
+  }
+  assert.ok(lines.every(s=>!s.includes('accepted')))
+})
+
+test('A pending probe separates disconnect or real boot from trigger acceptance and timeout',()=>{
+  for (const boot of [true,false]) {
+    const {check,lines}=identityTrace()
+    check.tick(3)
+    check.finish(boot)
+    check.finish(false)
+    assert.equal(lines.filter(s=>s.includes('unanswered at '+(boot?'BootNotification':'disconnect'))).length,1)
+    assert.ok(lines.every(s=>!s.includes('accepted')&&!s.includes('expired')))
+  }
+})
+
+test('Pre-boot samples use physical coordinates and report each observation once per connection',()=>{
+  const timestamp='2028-06-09T13:40:01Z'
+  const payload={meterStart:591286,connectorId:1,timestamp,idTag:'PRIVATE'}
+  for (const change of [{meterStart:591287},{timestamp:'2028-06-09T13:40:02Z'}]) {
+    const {check,frames,lines}=identityTrace()
+    const start=(id,body)=>check.receive([2,id,'StartTransaction',body])
+    start('PRIVATE-FIRST',payload)
+    assert.ok(lines.every(s=>!s.includes('sample')))
+    assert.ok(lines.some(s=>s.includes('StartTransaction')&&s.includes('declined')))
+    start('PRIVATE-RETRY',{...payload,idTag:'private',timestamp:'2028-06-09T14:40:01+01:00'})
+    assert.ok(lines.some(s=>s.includes('Same sample')))
+    for (let i=0;i<200;i++) {
+      start('PRIVATE-'+i,{...payload,...change})
+      check.receive([2,'PRIVATE-METER','MeterValues',{transactionId:591286}])
+      check.receive([2,'PRIVATE-STOP','StopTransaction',{transactionId:591286}])
+    }
+    assert.equal(lines.filter(s=>s.includes('Same sample')&&s.includes('this connection')).length,1)
+    assert.equal(lines.filter(s=>s.includes('Different sample')&&s.includes('this connection')).length,1)
+    for (const action of ['StartTransaction','MeterValues','StopTransaction'])
+      assert.ok(lines.some(s=>s.includes(action+' before identification')))
+    assert.ok(lines.length<=6)
+    assert.ok(lines.every(s=>!/private|2028|59128|identify-/i.test(s)))
+    assert.equal(frames.length,1)
+  }
+})
+
 function fixture() {
   const frames=[]
   let ms=0

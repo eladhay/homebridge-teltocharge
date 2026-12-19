@@ -24,7 +24,9 @@ Treat the entire private directory and its backups as sensitive. It may contain 
 
 The HOOBS 5.1.17 backup lab found unencrypted archives with private keys and files surviving interrupted imports. Follow the [restore precautions](docs/HOOBS.md#protect-backups-and-restores).
 
-The HOOBS 5.1.8 and 5.1.17 custom UI handlers log messages. Keep credentials in a private, unrecorded terminal under the bridge service account. Avoid browser terminals with uncertain transport or recording. Verify the installed version and restart before sharing station credentials with the bridge. The embedded guide only opens the bridge form and shows the mode the client reports. Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `UIX_PLUGIN_NAME`), the helper advertises a static page and exits before registering any private routes. The markers select a host integration. Authentication remains the host’s responsibility.
+HOOBS is unsupported. Its 5.1.8 and 5.1.17 custom UI handlers log messages. Use only the simulator in an isolated lab with synthetic data. Never enter real station credentials in the HOOBS form or terminal guide. The embedded guide opens the bridge form and shows the mode the client reports.
+
+Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `UIX_PLUGIN_NAME`), the helper advertises a static page and exits before registering any private routes. The markers select a host integration. Authentication remains the host’s responsibility.
 
 Certificate creation uses a temporary owner-only directory inside bridge storage. The one-use issuer key is encrypted with a random passphrase delivered to OpenSSL through a pipe. The wizard removes the workspace on success or error. After an abrupt process termination a private signing directory may remain. Treat it as sensitive because it can contain the server key. Keep it out of support requests.
 

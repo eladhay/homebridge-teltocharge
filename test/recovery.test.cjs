@@ -135,6 +135,28 @@ for (const restart of [false,true]) {
   }
 }
 
+test('A paused car with an unmatched meter session stays uncertain until fresh idle evidence',async t=>{
+  const lab=fixture(t)
+  lab.status('SuspendedEVSE')
+  assert.equal(lab.station.read().uncertain,false)
+  lab.meter(707)
+  const state=lab.station.read()
+  assert.equal(state.uncertain,true)
+  assert.equal(state.canStart,false)
+  assert.equal(state.canStop,false)
+  assert.equal(state.inUse,false)
+  for (const on of [true,false]) await assert.rejects(lab.station.write(on))
+  assert.deepEqual(lab.sent,[])
+  lab.tick()
+  lab.status('Charging')
+  assert.equal(lab.station.read().inUse,true)
+  assert.equal(lab.station.read().uncertain,true)
+  lab.tick()
+  lab.status('Available')
+  assert.equal(lab.station.read().uncertain,false)
+  assert.equal(lab.station.read().on,false)
+})
+
 test('A meter reference alone cannot create an ID or grant native charging',async t=>{
   const lab=fixture(t)
   lab.status()

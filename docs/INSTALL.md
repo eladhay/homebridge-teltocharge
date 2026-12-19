@@ -2,7 +2,9 @@
 
 Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the normal setup. This guide covers host preparation, existing installations, connection problems and recovery. The current target is one Teltonika EVC121 on Homebridge. Keep the vehicle unplugged until inspection is complete.
 
-For a HOOBS lab, follow the [separate HOOBS steps](HOOBS.md) for the terminal setup tool and client. Do not point a second backend at an installed station.
+**For unattended plug-ins, the TeltoCharge child must be running and connected.** Test a plug-in with the owner present first. The car controls scheduled charging. A scheduled wake has not been tested.
+
+**Use Homebridge only.** HOOBS is unsupported. The [HOOBS lab notes](HOOBS.md) cover simulator experiments. Do not point a second backend at an installed station.
 
 ## Install the private preview
 
@@ -24,7 +26,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.21.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.26.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -32,7 +34,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.21.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.26.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -52,7 +54,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.21.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.26.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -106,12 +108,15 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 | TLS failure | Check Level 2, the selected public root, server IP covered by the certificate, expiry and device time. The public root belongs in Teltonika’s certificate list. The wizard never asks you to trust it system-wide on the phone. |
 | Password too short or sign-in failed | Enter all 40 hex characters without spaces. This is the OCPP password, separate from your Wi-Fi login. Replace credentials if lost. |
 | Identity rejected | Check Device Info for the model and serial. A new wizard profile in inspection can use **Bridge → Correct identity or serial number** before control has been enabled. Restart the child and recheck the original outlet. The bridge requires the corrected serial. Avoid resetting the Home pairing. |
-| Requires authorisation or NFC prompt | Inspect intentionally denies authorization. Check access permissions, current device mode and the readback in Access. Default ID may still need a live connection. The bridge needs a recent mode check and a timestamped idle reading no more than 15 seconds old to answer an early authorization. A changed or stale report may require the station to ask again. Keep the original method available until card-free operation has been tested. |
+| Requires authorisation or NFC prompt | Inspection denies authorization. Even with Default ID, check that the child is online and verify permissions and wallbox mode in Access. Early authorization needs a recent mode check and a timestamped idle reading no more than 15 seconds old. Keep the original authorization method available. |
+| Charging after reconnection but Stop unavailable | Check power in the car and use the vehicle controls. A station can begin charging before the bridge can match a session. Do not send another Start. |
 | Home shows No Response | Check the vehicle before tapping again. **Checks** shows connection and session status. A station can refuse a command while connected. Look in the Homebridge child log for a declined or unsupported request. A tap with the connector Available sends no Start. After a reconnect, wait for verified identity, a fresh connector report and the relevant control in Checks. A failed tap may still take effect. |
 | On but no power | Check the car's timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
 | Setup is busy | Close other editors and wait. If interrupted mid-operation, preserve the existing files and have the host administrator inspect the setup lock and backup before continuing. |
 
 ## Check charging without the bridge
+
+**Keep the bridge online for normal use.** On preview.25, an existing session recovered after a short child restart and a deliberate Home Stop worked. Continuous power during the restart was unverified. A new plug-in while offline prompted for authorization. The driver saw charging after the bridge returned, with no confirmed Home session to stop.
 
 While the bridge is online, open **Checks → Offline authorization settings**. The plugin asks for the five keys below once per identified OCPP boot. This read is separate from the check for `PlugAndChargeNoAuth`. The [Teltonika OCPP guide](https://wiki.teltonika-energy.com/view/OCPP_1.6_JSON_guide) lists the keys. Factory defaults may differ from your station.
 
@@ -129,14 +134,14 @@ Plan an attended test with enough battery headroom, a verified backup, normal el
 
 1. With the backend online, plug in without tapping Home or using a card. Check actual charging power in the car. Record whether it starts, waits or asks for authorization.
 2. During a confirmed session, take only the child offline briefly. Observe power in the car. Restore the child and check **Checks**. Verify that Stop is available for the same session before trying it once. Use the vehicle to stop if necessary.
-3. From idle with the car unplugged, take the child offline again. Plug in and record any authorization prompt, delay and power. Restore the child and note whether charging began only after reconnection.
-4. Test a scheduled wake separately. A waiting session with no power cannot prove that the car will start later. Verify the intended schedule and normal availability after testing.
+3. From idle with the car unplugged, take the child offline again. Plug in and record any authorization prompt, delay and power. Expect that charging may begin when you restore the child. Use the car to stop if Home cannot.
+4. Test a scheduled wake separately with the bridge online. A waiting session with no power cannot prove that the car will start later. Verify the intended schedule and normal availability after testing.
 
 If a test fails, return to the previously working setup before depending on overnight charging. Restore the original authorization method and OCPP settings using [the rollback steps](#roll-back-or-remove).
 
 ## Recover a session
 
-If the log says **Transaction message before identification**, the wallbox is connected but still needs to identify itself. It can be uploading an earlier session. The bridge asks for identification, waits up to one minute per such connection and never sends a replacement Start. Reconnecting can take several attempts. Watch the vehicle directly. Use its controls if power starts unexpectedly or Home cannot stop it.
+If the child log shows a transaction or meter report **before identification**, the wallbox may be uploading an earlier session. The bridge declines the request and waits up to one minute for a matching **BootNotification**, even if the station accepted an identity probe. It never sends a replacement Start. Reconnecting can take several attempts. Watch the vehicle directly. Use its controls if power starts unexpectedly or Home cannot stop it.
 
 The plugin remembers up to 128 refused start samples in memory on the current listener, using connector, timestamp and initial meter reading. This helps it distinguish retries across socket reconnects. Restarting the child clears that temporary history. An exact match to a previously issued, validated receipt can recover the original transaction number. The number alone never enables Stop.
 
@@ -152,7 +157,11 @@ Home may retain a stale tile. A Home write waits up to 6.5 seconds. An accepted 
 
 The bridge may repeat its read-only status and meter queries twice within the recovery window. A matching transaction retry can receive the original reply after a lost response. Repeating a reply cannot establish authority to stop the session. Conflicting status, including a late Finishing report, requires new evidence.
 
-A confirmed Stop suppresses a new unsolicited session on the same cable. The guard survives a bridge restart. A fresh Available followed by a later Preparing can establish a new plug-in, including when Stop and Available share a timestamp. If Available and Preparing share a timestamp, the bridge can hold the charger’s request for up to 12 seconds while it asks for a newer Preparing report. Another identical timestamp or an acknowledgement alone cannot release the request. If confirmation never arrives, check the car and connector state before taking further action. Verify physical plug-in behavior and the car’s timer before relying on overnight charging.
+A confirmed Stop suppresses a new unsolicited session on the same cable, even across a restart. A fresh **Available** followed by a later **Preparing** can establish a new plug-in. When their timestamps match, the bridge can hold the request for up to 12 seconds while it asks for a newer Preparing report. An identical timestamp or an acknowledgement alone cannot release that request.
+
+On preview.25, an online plug-in after Stop went from **Available** to **SuspendedEV** without **Preparing** and was declined. The next plug-in reported Preparing and succeeded.
+
+**Preview.26 lab only.** With card-free permission and verified Default ID, a new transaction request can qualify after consecutive Available and SuspendedEV reports on the same connection. The reports must be in time order and no more than 15 seconds old. The reports alone cannot start a session. If a session is missing, check the vehicle and connector before taking further action.
 
 ## Recover a mode change
 

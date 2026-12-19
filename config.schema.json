@@ -2,7 +2,7 @@
   "pluginAlias": "TeltoCharge",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Use Plugin Config in Homebridge UI or follow the separate HOOBS guide. Inspect denies authorization. Keep the car unplugged during setup.",
+  "headerDisplay": "Use Plugin Config in Homebridge UI. Keep the car unplugged during setup. Inspect denies authorization. HOOBS is unsupported. Use only the simulator there.",
   "schema": {
     "type": "object",
     "required": [

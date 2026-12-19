@@ -1,10 +1,17 @@
 # Changes
 
+## 0.1.0-preview.26 · Private preview
+
+- Targets Homebridge only. All HOOBS references below describe unsupported lab experiments with simulated chargers.
+- Reports unanswered identity probes and compares early transaction samples on each connection. Handles a narrow Default ID case where an online wallbox skips Preparing after a previous Stop. Lab only. Keep the bridge running and connected for unattended plug-ins.
+- Records supervised preview.25 results. An existing session recovered after a short restart and the driver stopped it from Home. Continuous power was unverified. A new offline plug-in prompted for authorization, then charged after reconnection without a confirmed Home session to stop.
+- On preview.25, the first online plug-in after that outage skipped Preparing and failed. The next reported Preparing and succeeded. A scheduled wake remains untested.
+
 ## 0.1.0-preview.25 · Private preview
 
 - Requests identification immediately if the wallbox sends queued transaction data first. Allows one extra identity request with a fixed 60-second deadline on these connections. Other connections retain the 20-second deadline.
 - Keeps up to 128 declined start samples in memory across socket reconnects. A retry cannot become a new session just because its timestamp falls within the clock tolerance. A previously issued receipt can still be returned after verification. Stop requires fresh evidence.
-- Records the supervised online plug-in, Home controls, recovery and limits of starting with the bridge offline. The new reconnect handling has simulator coverage only.
+- Records earlier supervised online plug-in and Home control tests. See preview.26 for the subsequent hardware observations on this version.
 
 ## 0.1.0-preview.24 · Private preview
 
@@ -16,7 +23,7 @@
 
 ## 0.1.0-preview.22 · Private preview
 
-- Shows recovered sessions, pending commands and Stop availability separately in Homebridge. The HOOBS terminal guide also reports recovery.
+- Shows recovered sessions, pending commands and Stop availability separately in Homebridge. The experimental HOOBS terminal guide also reports recovery.
 - Distinguishes a new Start from a repeated receipt, including a Start held for a fresh connector report. Keeps transaction IDs out of status and logs.
 - Separates first-time removal from a trusted downgrade and explains how to respond to a faulty release.
 
@@ -28,7 +35,7 @@
 
 ## 0.1.0-preview.20 · Private preview
 
-- Distinguishes the mode before the first guided change from the charger’s earlier settings. Homebridge and HOOBS show the current reading separately. Use your own record when choosing a rollback target.
+- Distinguishes the mode before the first guided change from the charger’s earlier settings. Homebridge and the HOOBS simulator show the current reading separately. Use your own record when choosing a rollback target.
 - Adds steps for checking child shutdown and the newly loaded plugin version. Explains how to protect changes on other bridges during a rollback.
 - Leaves session handling, access rules, network behavior and stored profiles unchanged.
 
@@ -36,24 +43,24 @@
 
 - Keeps delayed Home requests separate from card-free charging after a bridge restart. Before sending Start, the plugin saves a station-specific hash of the request tag. It retains up to 128 hashes and stores no raw Home tags.
 - Refuses a new Start if the record cannot be saved. Recovery of an existing session still requires fresh status and meter evidence. Restore the corresponding storage snapshot if rolling back to an older build.
-- Adds a HOOBS version check for upgrades that report success after an npm error. The setup guide now distinguishes the installed plugin directory from bridge storage.
+- Adds a HOOBS lab check for upgrades that report success after an npm error. The setup guide now distinguishes the installed plugin directory from bridge storage.
 
 ## 0.1.0-preview.18 · Private preview
 
-- Distinguishes a pending mode change from a confirmed reboot in the HOOBS terminal guide. It now explains when to keep the bridge running and when to reconnect within five minutes for a fresh mode reading.
-- Explains how to check an installed HOOBS package and what to do if the catalog entry or configuration form is missing.
+- Distinguishes a pending mode change from a confirmed reboot in the HOOBS lab guide. It explains when to keep the test bridge running and when to reconnect within five minutes for a fresh mode reading.
+- Documents checks for missing catalog entries or forms in the simulated HOOBS client.
 
 ## 0.1.0-preview.17 · Private preview
 
 - Retires the saved demo outlet when the real listener starts. Existing charger accessories retain their own identities.
 - Disables every restored Outlet service before activating the selected one. An extra cached outlet can no longer acknowledge a command without acting on it.
-- Corrects the Homebridge UI menu names, setup permissions and password confirmation steps. Explains old sessions during upgrades and stale HOOBS readings after disconnects.
+- Corrects the Homebridge UI menu names, setup permissions and password confirmation steps. Explains old sessions during upgrades and stale readings in the HOOBS lab after disconnects.
 
 ## 0.1.0-preview.16 · Private preview
 
 - Expires queued wallbox mode changes at listener restart. A cancelled request brought back by a backup cannot change the wallbox on the new listener. Review expired requests in Access and cancel them before making a new choice.
 - Checks the original request file identity and ignores pilot permit files inherited at startup or dated before this listener. Stop the affected bridge before importing a backup.
-- Documents unencrypted HOOBS archives, permission checks, leftovers after an interrupted import and the separate installer needed for a private restore.
+- Documents unencrypted archives in the HOOBS lab, permission checks, leftovers after an interrupted import and the separate installer needed for a private restore.
 
 ## 0.1.0-preview.15 · Private preview
 
@@ -63,13 +70,13 @@
 
 ## 0.1.0-preview.14 · Private preview
 
-- Keeps the HOOBS guide in charge of setup instructions when the host implements Homebridge’s Save button API. The 5.1.17 test build now leaves the bridge form enabled and avoids requesting private settings.
-- Records the Homebridge version mismatch on both HOOBS builds and adds checks for private permissions and leftover files during rollback.
+- Keeps the HOOBS lab guide visible when the host implements Homebridge’s Save button API. The 5.1.17 test build leaves the bridge form enabled and avoids requesting private settings.
+- Records the Homebridge version mismatch on both HOOBS builds tested in the lab and adds checks for private permissions and leftover files during rollback.
 
 ## 0.1.0-preview.13 · Private preview
 
-- Keeps the setup worker inactive on the HOOBS 5.1.8 integration. The guide opens the bridge fields without requesting private setup data.
-- Displays the mode reported by the HOOBS form. The Mac client can save the previous values if you save immediately. Wait one second after editing, verify the mode and reopen the form after saving. The host version mismatch remains open.
+- Keeps the setup worker inactive in the HOOBS 5.1.8 lab. The guide opens the bridge fields without requesting private setup data.
+- Displays the mode reported by the simulated HOOBS form. The Mac client could save previous values immediately after an edit. Waiting one second and reopening the form helped verify the mode. The host version mismatch remained open.
 
 ## 0.1.0-preview.12 · Private preview
 
@@ -78,7 +85,7 @@
 
 ## 0.1.0-preview.11 · Private preview
 
-- Routes the HOOBS 5.1.8 embedded settings page to a read-only demo guide. It requests the bridge form without reading or changing the user’s settings.
+- Routes the experimental HOOBS 5.1.8 embedded settings page to a read-only demo guide. It requests the bridge form without reading or changing the user’s settings.
 - Documents the host version mismatch, simulated restart tests and remaining client checks. Homebridge requirements are unchanged.
 
 ## 0.1.0-preview.10 · Private preview
@@ -86,7 +93,7 @@
 - Shows five read-only offline authorization settings and the age of the connector report. A heartbeat cannot authorize a stale setup change.
 - Requires approval and cancellation to match the exact request. Restricts on-disk mode changes to a fresh, idle, unplugged connector.
 - Rechecks contradictory meter and connector evidence, handles tied timestamps and guards against reusing a completed authorization or a previous command.
-- Adds an isolated host startup and cache test and a separate HOOBS terminal guide. A real HOOBS installation remains unverified.
+- Adds an isolated host startup and cache test and a separate experimental HOOBS terminal guide. A managed HOOBS installation remains unsupported.
 - Keeps signing work inside bridge storage and encrypts the one-use issuer key.
 - Credits Elad Hayun (eladhay) and includes the MIT License in the package with the original dependency notices. Publication remains disabled for this private preview.
 

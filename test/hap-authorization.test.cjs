@@ -9,14 +9,16 @@ const {Station}=require(join(root,'lib/station'))
 
 // Replace only the transport while loading the plugin. The entry point captures
 // its imports, so restore both cache entries before exercising the accessory.
-async function offlineHost(options) {
+async function offlineHost() {
   const main=require.resolve(root)
   const server=require.resolve(join(root,'lib/server'))
   const saved=[main,server].map(path=>[path,require.cache[path]])
   try {
     delete require.cache[main]
     require.cache[server]={loaded:true,exports:{
-      readBinding:()=>options,
+      // PluginManager can reuse the entry point via import(). Resolve each
+      // test's binding when the platform launches, even on a cached import.
+      readBinding:(_,config)=>config.fixture,
       openServer(binding,change) {
         const station=new Station({...binding,change})
         return {station,ready:Promise.resolve(),close:()=>station.detach()}
@@ -31,14 +33,43 @@ async function offlineHost(options) {
   }
 }
 
+test('Home distinguishes a paused car from an unmatched session after reconnect',async t=>{
+  const host=await offlineHost()
+  t.after(host.close)
+  host.api.user={storagePath:()=>__dirname}
+  const {station}=host.launch({mode:'manual',fixture:{serial:'LAB',manual:true}}).connection
+  const tile=host.home(host.accessories[0])
+  const outbound=[]
+  station.attach(frame=>outbound.push(frame))
+  station.receive([2,'boot','BootNotification',{chargePointVendor:'Teltonika',
+    chargePointModel:'EVC121',chargePointSerialNumber:'LAB'}])
+  const status=(id,value)=>station.receive([2,id,'StatusNotification',
+    {connectorId:1,status:value,errorCode:'NoError',timestamp:station.iso()}])
+  status('paused','SuspendedEVSE')
+  assert.deepEqual(await tile.read(),[false,false])
+  station.receive([2,'meter','MeterValues',{connectorId:1,transactionId:707,
+    meterValue:[{timestamp:station.iso(),sampledValue:[{value:'0'}]}]}])
+  const unavailable=code=>code===host.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE
+  await assert.rejects(tile.on.handleGetRequest(),unavailable)
+  assert.equal(await tile.use.handleGetRequest(),false)
+  status('power','Charging')
+  assert.deepEqual(await tile.read(),[true,true])
+  await assert.rejects(tile.write(false,{isAuthenticated:()=>true}))
+  assert.deepEqual(outbound,[])
+  status('idle','Available')
+  assert.deepEqual(await tile.read(),[false,false])
+})
+
 test('HAP dispatcher checks each connection and waits for confirmed charger state',async t=>{
   let ms=0, seq=0, iid=1, saved=null
   const sent=[]
-  const host=await offlineHost({serial:'LAB',manual:true,clock:()=>ms,now:()=>Date.UTC(2026,11,19,1)+ms,
-    makeTag:()=>'LAB',makeTransaction:()=>71,recovery:{load:()=>saved,save:value=>{saved=value}}})
+  const host=await offlineHost()
+  const fixture={serial:'LAB',manual:true,clock:()=>ms,now:()=>Date.UTC(2026,11,19,1)+ms,
+    makeTag:()=>'LAB',makeTransaction:()=>71,recovery:{load:()=>saved,save:value=>{saved=value}}}
   t.after(host.close)
   host.api.user={storagePath:()=>__dirname}
-  const {station}=host.launch({mode:'manual'}).connection
+  const {station}=host.launch({mode:'manual',fixture}).connection
+  assert.equal(station.clock(),0,'Each simulated charger must receive its own binding')
   const device=host.accessories[0]
   const tile=host.home(device)
   // Use the host's own HAP library, including when the dependency is hoisted.

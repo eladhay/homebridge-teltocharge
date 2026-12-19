@@ -30,7 +30,7 @@ async function main() {
   const {stdin,stdout,stderr}=process
   const args=process.argv.slice(2)
   if (args.length===1 && args[0]==='--help') {
-    stdout.write('Run node tools/hoobs-setup.cjs without arguments in a private interactive terminal. See docs/HOOBS.md.\n')
+    stdout.write('HOOBS is unsupported. Run node tools/hoobs-setup.cjs in a private interactive terminal and choose demo. See docs/HOOBS.md.\n')
     return
   }
   if (args.length || !stdin.isTTY || !stdout.isTTY || !stderr.isTTY || !process.env.TERM || process.env.TERM==='dumb') {
@@ -76,7 +76,7 @@ async function main() {
     }
   }
   try {
-    stdout.write('TeltoCharge for HOOBS — use a private, unrecorded terminal. Changes take effect on disk immediately.\n')
+    stdout.write('TeltoCharge simulator lab — use a private, unrecorded terminal. Changes take effect on disk immediately.\n')
     await guide({say:text=>stdout.write(text+'\n'),ask,view})
   } catch (e) {
     // File paths, command output and request bodies must never reach a log.

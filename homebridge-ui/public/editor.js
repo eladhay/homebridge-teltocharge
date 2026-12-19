@@ -50,7 +50,7 @@
     const session=l.session?(l.recovered?'Session recovered':'Session confirmed'):
       l.connector==='Charging'?'Charger reports charging':'No confirmed session'
     const control=l.pending?'Request pending':l.canStop?'Stop available':
-      l.session||l.connector==='Charging'?'Stop unavailable':l.canStart?'Start available':'Controls idle'
+      l.session||l.uncertain||l.connector==='Charging'?'Stop unavailable':l.canStart?'Start available':'Controls idle'
     return session+' · '+control
   }
   function problem(s) {
@@ -68,7 +68,8 @@
       stopped:'The child bridge stopped. Check its logs before starting it again.'
     })[l.error]
     if(!l.authenticated)return 'Waiting for TeltoCharge. Complete Save & Connect in the phone app. Check that the charger and server share a subnet.'
-    if(!l.identified)return 'Connected. Waiting for a matching charger model and serial number.'
+    if(!l.identified)return 'Connected. Waiting for a matching charger model and serial number.'+
+      (s.mode==='manual'?' Charging can begin during reconnection. Check power in the vehicle and use its controls to stop if needed.':'')
     if(l.pending)return 'Waiting for the charger to confirm the last action. Avoid another tap. Check the car directly.'
     if(l.native.rebootRequired)return 'Card-free authorization is blocked. Review the pending change in Access before relying on this charger.'
     if(s.nativeNoAuth && l.native.state==='failed')return 'Unable to read card-free mode. Start is blocked. '+
@@ -222,7 +223,7 @@
     <p>${s.configured?'Review your local connection, charging preferences and recovery options.':'Connect an EVC121 on your network. Have the app and device serial ready.'}</p>
     ${go(s.configured?4:1,s.configured?'View connection':'Start setup →','primary')}</div>
     <div class="box"><div class="kicker">No hardware</div><h3>Try a virtual car</h3><p>See how Home shows a waiting car, a charging session and a lost connection.</p>${button('demo','Try the demo')}</div></div>
-    ${msg('For setup, unplug the car and back up Homebridge. Even inspection can interrupt normal charging.','attention')}`
+    ${msg('Unplug the car and back up Homebridge before setup. Inspection can interrupt charging. Keep Homebridge running when you plug in the car.','attention')}`
   }
   function demo(){
     const lost=sim==='Offline',run=sim==='Charging',on=run||sim==='Waiting'
@@ -645,16 +646,16 @@
     $('connection').textContent='HOOBS lab'
     $('nav').hidden=true
     document.querySelector('#tc footer button').hidden=true
-    view.innerHTML=`<div class="kicker">Dedicated bridge</div><h2>Set up on HOOBS</h2>
-      <p class="hint">Use the bridge form for the name, mode, address and port. Keep passwords and keys private.</p>
-      ${msg('HOOBS 5.1.8 is outside the supported range. The 5.1.17 checks used a simulated hub. Try a virtual car in a separate lab and keep your charger on its working setup.','attention')}
+    view.innerHTML=`<div class="kicker">Lab only</div><h2>HOOBS simulator</h2>
+      <p class="hint">Try the outlet with a virtual car in an isolated test bridge.</p>
+      ${msg('HOOBS is unsupported. Version 5.1.8 is outside the required range. The 5.1.17 checks used a simulated hub. Keep real chargers on Homebridge.','attention')}
       ${box('<h3>1 · Try a virtual car</h3><p>From the plugin folder, run the guide in a private terminal and choose <b>demo</b>.</p><div class="copyLine"><code>node tools/hoobs-setup.cjs</code></div><small>The terminal demo uses no charger, port or saved profile.</small>','panel')}
       ${box('<h3>2 · Show the outlet</h3><p>Choose <b>Connection → demo</b> and name the outlet. Wait at least one second after your last edit. Check the mode below, save, then reopen the form to confirm all four fields.</p>'+
         '<p><strong id="tc-form-mode" role="status">Waiting for the bridge form.</strong></p>'+
         actions(button('hoobs-form','Show bridge fields →','primary')))}
       ${msg('If no form appears, open the plugin’s advanced settings and set mode to demo. See docs/HOOBS.md in the package.')}
       <details><summary>Connection and recovery</summary>
-      <p>For a compatible host, follow the HOOBS guide before enabling OCPP. Back up the bridge and unplug the car first. Inspect denies charging.</p>
+      <p>Use demo mode only. Leave OCPP settings alone and keep real credentials out of this lab.</p>
       <p>If you need to restore an installation, verify the original authorization mode and OCPP settings on the charger before switching the bridge off.</p></details>`
     // The 5.1.8 client delays the form update. Its notification reflects
     // the form buffer only. Never display arbitrary values from the event.

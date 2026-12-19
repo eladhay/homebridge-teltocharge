@@ -74,6 +74,8 @@ test('A terminal is required for setup. Help and the simulator have no storage o
   }
   const lines=[]
   await guide({ask:()=> 'demo',say:text=>lines.push(text)},()=>assert.fail('Storage was accessed'))
+  assert.match(lines[0],/HOOBS is unsupported.*simulated/i)
+  assert.match(require(join(root,'config.schema.json')).headerDisplay,/HOOBS is unsupported/)
   assert.match(lines.join('\n'),/SuspendedEV.*In use no\n1:00 AM.*Charging.*In use yes/)
   assert.match(lines.join('\n'),/Stop requested.*On no.*\nStart requested.*On yes/)
 })

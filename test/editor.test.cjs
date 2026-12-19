@@ -91,7 +91,9 @@ for(const version of ['5.1.8','5.1.17'])test('HOOBS '+version+' opens the guide 
   const window={homebridge:host,location:{pathname:'/ui/plugin-utils/homebridge-teltocharge/'},addEventListener(){}}
   vm.runInNewContext(fs.readFileSync(join(root,'homebridge-ui/public/editor.js'),'utf8'),{window,document})
   await host.ready()
-  assert.match(element('tc-view').innerHTML,/Set up on HOOBS/)
+  assert.match(element('tc-view').innerHTML,/HOOBS simulator/)
+  assert.match(element('tc-view').innerHTML,/HOOBS is unsupported/)
+  assert.doesNotMatch(element('tc-view').innerHTML,/before enabling OCPP/)
   assert.doesNotMatch(element('tc-view').innerHTML,/<input|<form/i)
   assert.deepEqual(calls,[])
   element('#tc [data-action="hoobs-form"]').click()
@@ -149,6 +151,19 @@ test('Checks distinguishes a pending command, a recovered session and a missing 
   assert.equal(sessionLine({...live,session:false,recovered:true}),'Charger reports charging · Stop unavailable')
   assert.match(message({native:{state:'failed'}}),/Stop is unavailable/)
   assert.match(message({canStop:true,native:{state:'failed'}}),/Stop is available/)
+})
+
+test('Checks warns about possible power while reconnecting or waiting on a session match',()=>{
+  const s={aligned:true,configured:true,child:true,mode:'manual'}
+  const l={listening:true,authenticated:true,identified:false,connector:'Unknown',native:{}}
+  const warning=problem({...s,live:l})
+  assert.match(warning,/vehicle|car /i)
+  assert.match(warning,/stop/i)
+  assert.doesNotMatch(problem({...s,mode:'inspect',live:l}),/stop/i)
+  const unmatched={...l,identified:true,uncertain:true,connector:'SuspendedEVSE',session:false}
+  assert.match(sessionLine(unmatched),/Stop unavailable/)
+  assert.match(problem({...s,live:unmatched}),/stop/i)
+  assert.doesNotMatch(sessionLine({...unmatched,uncertain:false}),/Stop unavailable/)
 })
 
 test('A recent bridge update cannot refresh an old connector reading in the editor',t=>{

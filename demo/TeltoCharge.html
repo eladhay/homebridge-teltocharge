@@ -389,7 +389,11 @@ class Station {
       // can still be stopped by the paired owner after a profile change.
       canStop:!!(usable && this.manual && !this.pending && !this.blocked && known &&
         (!this.changingMode || this.nativeReadFailed) && !this.transaction.unsupportedStop && !idle),
-      pending:this.pending?.type || null, uncertain:this.blocked || this.hold || (!!this.issued && !known)
+      pending:this.pending?.type || null,
+      // A suspended car can still have a transaction that this bridge
+      // cannot stop. Don't let Home turn this ambiguity into a normal Off.
+      uncertain:this.blocked || this.hold || (!known && (!!this.issued ||
+        (this.meterReference && activeStates.has(status))))
     }
   }
 
@@ -619,7 +623,22 @@ class Station {
     return !this.homeTags.has(this.recovery?.homeTagKey?.(tag) ?? tag)
   }
 
-  allowed(tag) {
+  // Some Default ID insertions skip Preparing. The status pair is evidence
+  // only for a subsequent Start, never an Authorize or a Home command.
+  directInsertion(start) {
+    const row=this.last, idle=row?.directIdle
+    if (!start || !idle || !this.defaultIdCurrent?.() || this.late || this.recoveryFailed ||
+        !start.idTag.trim() || start.reservationId!==undefined ||
+        idle.timestamp!==this.unpluggedAt || idle.timestamp<=this.plugStoppedAt ||
+        row.timestamp<=idle.timestamp) return false
+    const t=when(start.timestamp),now=this.now(),at=this.clock()
+    return t>=row.timestamp && t<=now && [idle,row].every(sample=>
+      sample.timestamped && !sample.disputed && sample.timestamp>=this.bootWall &&
+      sample.timestamp<=sample.received && sample.received<=now && now-sample.timestamp<=15000 &&
+      sample.at<=at && at-sample.at<=15000)
+  }
+
+  allowed(tag,start) {
     const state=this.read()
     if (!this.verified || !this.manual || !this.bindingCurrent() || this.stationFault || this.transaction || this.issued ||
         this.hold || this.meterReference || this.changingMode || (this.nativePlug && this.needsStatusRefresh) ||
@@ -630,8 +649,9 @@ class Station {
     if (this.nativePlug && !this.blocked && !this.pending) {
       // Accept charger-originated sessions only. Never issue a remote start
       // on boot, configuration verification, status changes or a timer.
-      return this.plugStoppedAt===null && (state.status==='Preparing' || activeStates.has(state.status) ||
-        (this.initialStatus && this.clock()-this.bootAt<AUTH_WINDOW_MS))
+      if (this.plugStoppedAt!==null) return this.directInsertion(start)
+      return state.status==='Preparing' || activeStates.has(state.status) ||
+        (this.initialStatus && this.clock()-this.bootAt<AUTH_WINDOW_MS)
     }
     if (state.status==='Unknown') return false
     if (this.blocked) return this.late?.tag===tag && this.clock()<this.late.until
@@ -700,6 +720,11 @@ class Station {
       this.blocked=false
       this.stopCheck=null
     }
+    // Keep both observations on this connection only. No change to the
+    // persisted Stop until start() successfully saves the new transaction.
+    if (status==='SuspendedEV' && this.last?.status==='Available' &&
+        this.plugStoppedAt!==null && !this.pending && !this.blocked)
+      row.directIdle=this.last
     if (status==='Preparing' && !this.transaction &&
         (!this.last || this.last.status==='Available' || this.needsStatusRefresh)) {
       if (this.read().status==='Available' && this.last.timestamped && row.timestamped) {
@@ -778,7 +803,7 @@ class Station {
       native ? t>=this.plugFloor && this.now()-t<AUTH_WINDOW_MS &&
         t<=this.now()+BOOT_SKEW_MS : t>=this.boundary
     const id=this.makeTransaction()
-    const valid=this.allowed(p.idTag) && !this.transaction && current &&
+    const valid=this.allowed(p.idTag,p) && !this.transaction && current &&
       t<=this.now()+30000 && this.now()-t<MAX_AGE &&
       (!this.pending || this.pending.tag===p.idTag) &&
       this.saveSession({id,t,unsupportedStop:false,receipt:this.receipt(id,p)},null)

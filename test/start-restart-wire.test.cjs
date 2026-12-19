@@ -210,6 +210,58 @@ test('A direct Default ID Start on tied cable reports waits for a newer Preparin
     assert.ok(!logs.join(' ').includes('LAB-DEFAULT'))
   })
 
+test('A new cable after a persisted Stop can skip Preparing and recover a deliberate Stop over TLS',
+  {timeout:25000},async t=>{
+    let wall=Math.floor(Date.now()/1000)*1000
+    const {launch,disconnect,call,requests,send,next,logs}=defaultIdWire(t,()=>wall)
+    const stamp=()=>new Date(wall).toISOString()
+    const status=value=>call('StatusNotification',{connectorId:1,status:value,errorCode:'NoError',timestamp:stamp()})
+    const start=meterStart=>call('StartTransaction',{connectorId:1,idTag:'LAB-ONLY',meterStart,timestamp:stamp()})
+    const stop=transactionId=>call('StopTransaction',{transactionId,meterStop:40,timestamp:stamp()})
+    await launch()
+    const previous=await start(10)
+    assert.equal(previous.idTagInfo.status,'Accepted')
+    wall+=1000
+    await stop(previous.transactionId)
+    wall+=1000
+    await status('Available')
+    await disconnect()
+
+    wall+=1000
+    const station=await launch(false)
+    await status('Available')
+    wall+=2000
+    await status('SuspendedEV')
+    assert.equal(station.read().canStop,false)
+    const fresh=await start(41)
+    assert.equal(fresh.idTagInfo.status,'Accepted')
+    await status('Charging')
+    assert.equal(station.read().canStop,true)
+    await disconnect()
+
+    wall+=3000
+    const recovered=await launch(false)
+    await status('Charging')
+    assert.equal(recovered.read().canStop,false)
+    const {transactionId}=fresh
+    await call('MeterValues',{connectorId:1,transactionId,
+      meterValue:[{timestamp:stamp(),sampledValue:[{value:'43',context:'Trigger'}]}]})
+    assert.equal(recovered.transaction?.recovered,true)
+    assert.equal(recovered.read().canStop,true)
+    const pending=recovered.write(false)
+    pending.catch(()=>{})
+    const command=await next()
+    assert.deepEqual(command.slice(2),['RemoteStopTransaction',{transactionId}])
+    send([3,command[1],{status:'Accepted'}])
+    wall+=1000
+    await call('StopTransaction',{transactionId,meterStop:44,timestamp:stamp()})
+    await status('Finishing')
+    await pending
+    assert.equal(recovered.read().on,false)
+    assert.deepEqual(requests.filter(a=>a.startsWith('Remote')),['RemoteStopTransaction'])
+    assert.ok(!logs.join('').includes('LAB-ONLY'))
+  })
+
 test('An authenticated Default ID peer can wait for Authorize before sending its first Preparing', {timeout:20000},async t=>{
   let wall=Math.floor(Date.now()/1000)*1000
   const {launch,call,requests,logs}=defaultIdWire(t,()=>wall)

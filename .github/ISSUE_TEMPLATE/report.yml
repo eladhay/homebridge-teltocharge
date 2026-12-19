@@ -14,7 +14,7 @@ body:
       label: Where did you see the problem?
       options:
         - Homebridge
-        - HOOBS
+        - HOOBS simulator (unsupported)
         - Offline simulator
     validations:
       required: true

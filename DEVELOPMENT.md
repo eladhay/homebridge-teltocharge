@@ -1,6 +1,6 @@
 # Development and verification
 
-The initial target is Homebridge 2.5.1 on a Mac mini. The GitHub workflow runs on Linux with Homebridge 2.5.1 on Node 22, 24 and 26, and with Homebridge 1.11.4 on Node 22 and 24. It exercises the Homebridge libraries in isolation. Apple Home rendering, charger firmware behavior, local network access and HOOBS host compatibility need independent checks.
+Homebridge is the only supported host. The initial target is Homebridge 2.5.1 on a Mac mini. The GitHub workflow runs on Linux with Homebridge 2.5.1 on Node 22, 24 and 26, and with Homebridge 1.11.4 on Node 22 and 24. It exercises the Homebridge libraries in isolation. Apple Home rendering, charger firmware behavior and local network access need independent checks.
 
 ## Set up the test environment
 
@@ -32,7 +32,7 @@ To check an existing Homebridge 1.11.4 integration on Node 22 or 24, repeat the 
 
 The release check uses an empty npm cache for packing and installation. It verifies the packaged file list, compares installed bytes to the source and checks that both WebSocket and [Homebridge Plugin UI](https://github.com/homebridge/plugin-ui-utils) code resolve from the bundled dependencies. Homebridge plugin discovery is limited to the temporary installation. The verifier removes only its own temporary directory.
 
-The host lifecycle test starts the Homebridge Server with a disposable configuration and an isolated plugin directory. It intercepts HAP publication, pairing URI and port checking. It verifies an inert configuration, one simulated outlet and a restored accessory cache. Physical pairing, a managed child upgrade and the HOOBS client require separate tests. [HOOBS instructions](docs/HOOBS.md) describe the optional terminal path.
+The host lifecycle test starts the Homebridge Server with a disposable configuration and an isolated plugin directory. It intercepts HAP publication, pairing URI and port checking. It verifies an inert configuration, one simulated outlet and a restored accessory cache. Physical pairing and a managed child upgrade require separate tests. [HOOBS experiments](docs/HOOBS.md) are unsupported and limited to simulations.
 
 ## Distribution checks
 
@@ -43,7 +43,7 @@ Review all tracked files and history, private data risks, supported host evidenc
 ## Respond to a faulty release
 
 1. Treat unexpected starts, failed Stops, unauthorized access and exposed credentials as urgent. Pause promotion and direct owners to [safe recovery](docs/INSTALL.md#roll-back-or-remove). Use [private reporting](SECURITY.md#reporting-an-issue) for security concerns. Track routine defects with a sanitized example. Never ask someone to charge a car to reproduce a fault.
-2. Record the impact, plugin and Node versions, station model and firmware, and whether the report covers a simulation or hardware. For Homebridge, record the bridge and UI versions, child status and whether pairing survived. For HOOBS, record hub and client versions, installation result and actual loaded version. Track each report's link or reference, date, status and next check privately.
+2. Record the impact, plugin and Node versions, station model and firmware, and whether the report covers a simulation or hardware. For Homebridge, record the bridge and UI versions, child status and whether pairing survived. For unsupported HOOBS experiments, record hub and client versions, installation result and actual loaded version. Track each report's link or reference, date, status and next check privately.
 3. Flag the affected release with the impact and recovery steps. When warranted, [deprecate the exact npm version](https://docs.npmjs.com/deprecating-and-undeprecating-packages-or-package-versions/) with a clear warning. Installed copies still need attention. Follow the [npm unpublish policy](https://docs.npmjs.com/policies/unpublish/). Never reuse a published version.
 4. Add a regression test. Approve a fresh patch number in `tools/distribution.cjs` and `test/release.test.cjs`, keeping the exact version check. Update the manifest, lockfile and versioned links. Run the [distribution checks](#distribution-checks) and test upgrade and rollback. After publication, verify registry integrity and the running version, then update release notes and affected reports.
 
@@ -61,6 +61,10 @@ node tools/check-editor.cjs /path/to/empty-preview-directory
 The second command also captures the real editor with synthetic state. Inspect the ten Homebridge PNG files before copying them into `docs/images`. The test uses the installed UI page builder and browser library, a synthetic parent window, a temporary profile and a mock network interface. Browser requests are intercepted locally. It checks the public PEM download, private data isolation, editor flow, automatic status refresh, stale changes and mobile widths. It does not administer a running Homebridge instance. The browser pass is separate from the GitHub matrix.
 
 ## Recovery tests
+
+Test an existing session through a child restart separately from a new plug-in while disconnected. Record connector and meter evidence, actual vehicle power when observed, and the result of a deliberate Stop. A recovered session cannot establish continuous power or scheduled wake.
+
+Use `node --test test/diagnostics.test.cjs test/direct-insertion.test.cjs` for preview.26 diagnostics and online requests after a previous Stop. Check the normal Preparing path, a direct transition to SuspendedEV, stale or repeated reports and a same-cable retry. Keep simulator results separate from the [supervised preview.25 observations](README.md#will-the-car-charge-if-homebridge-is-down).
 
 Use `node --test test/recovery*.test.cjs test/native*.test.cjs` for the state machine and encrypted loopback fixtures. Missing or conflicting evidence must never restore authority to stop an unknown session. A matching report can unlock a new owner action. Never restore or replay a pending command. The persisted mode guard can only clear after the required evidence and owner confirmation. Preserve this distinction when extending firmware support.
 
