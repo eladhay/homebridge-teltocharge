@@ -89,7 +89,8 @@ function verify(tmp) {
   const packedTests = tests.filter(name=>/TELTO_PACKAGE|require\(['"]\.\/host\.cjs['"]\)/
     .test(readFileSync(join(root,name),'utf8')))
   for (const name of ['test/platform.test.cjs','test/loopback.test.cjs','test/host-lifecycle.test.cjs','test/demo-transition.test.cjs','test/hap-authorization.test.cjs',
-    'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/recovery-wire.test.cjs','test/native-wire.test.cjs']) {
+    'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/recovery.test.cjs','test/recovery-wire.test.cjs',
+    'test/start-restart-wire.test.cjs','test/native-wire.test.cjs']) {
     assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
   }
   for (const file of ['index.js',...scripts('lib'),...scripts('test'),...scripts('tools'),

@@ -449,6 +449,139 @@ test('An explicit cancellation before a transaction survives a process restart',
   assert.equal(f.sent.length,1)
 })
 
+for (const outcome of ['refused','unsupported','lost','lost after acceptance','timeout','cancelled']) {
+  test('Restart keeps Home Start separate from a card-free insertion ('+outcome+')',async t=>{
+    const f=fixture(t)
+    f.status('Preparing')
+    const result=assert.rejects(f.station.write(true))
+    const [,id,,{idTag}]=f.sent[0]
+    const timestamp=f.stamp()
+    if (outcome==='refused') f.station.receive([3,id,{status:'Rejected'}])
+    if (outcome==='unsupported') f.station.receive([4,id,'NotSupported','',{}])
+    if (['lost after acceptance','timeout','cancelled'].includes(outcome))
+      f.station.receive([3,id,{status:'Accepted'}])
+    if (outcome==='timeout') f.tick(6501)
+    if (outcome==='cancelled') await assert.rejects(f.station.write(false))
+    f.tick()
+    f.restart()
+    await result
+    f.status('Preparing')
+    const auth=(key,tag)=>f.station.receive([2,key,'Authorize',{idTag:tag}])[2].idTagInfo.status
+    const start=(key,tag,at)=>f.station.receive([2,key,'StartTransaction',
+      {connectorId:1,idTag:tag,timestamp:at,meterStart:15}])[2].idTagInfo.status
+    assert.equal(auth('old',idTag),'Invalid')
+    assert.equal(start('stale',idTag,timestamp),'Invalid')
+    assert.equal(f.station.read().canStop,false)
+    f.tick();f.status('Available')
+    f.tick();f.restart();f.status('Preparing')
+    assert.equal(auth('retry',idTag.toLowerCase()),'Invalid')
+    assert.equal(start('resent',idTag,f.stamp()),'Invalid')
+    const local='ABBACD56473829100ACB'
+    assert.equal(auth('charger',local),'Accepted')
+    assert.equal(start('plug',local,f.stamp()),'Accepted')
+    assert.equal(f.station.read().canStop,true)
+    assert.deepEqual(f.sent.map(row=>row[2]),['RemoteStartTransaction'])
+  })
+}
+
+test('A confirmed Home Start can repeat its exact receipt without renewing the Home tag',async t=>{
+  const f=fixture(t)
+  f.status('Preparing')
+  const sent=f.station.write(true)
+  const [,id,,{idTag}]=f.sent[0]
+  f.station.receive([3,id,{status:'Accepted'}])
+  const event={idTag,connectorId:1,timestamp:f.stamp(),meterStart:10}
+  const first=f.station.receive([2,'original','StartTransaction',event])[2]
+  assert.equal(first.idTagInfo.status,'Accepted')
+  await sent
+  f.tick();f.restart()
+  assert.deepEqual(f.station.receive([2,'retry','StartTransaction',event])[2],first)
+  assert.equal(f.station.read().canStop,false)
+  f.status('Charging');f.meter(first.transactionId)
+  assert.equal(f.station.read().canStop,true)
+  f.stop(first.transactionId)
+  f.tick();f.status('Available')
+  f.tick();f.restart();f.status('Preparing')
+  assert.equal(f.station.receive([2,'renew','Authorize',{idTag}])[2].idTagInfo.status,'Invalid')
+  assert.equal(f.auth(),'Accepted')
+  assert.equal(f.sent.length,1)
+})
+
+test('Home Start requires a durable denial record before sending the request',async t=>{
+  const f=fixture(t)
+  const store=f.store()
+  f.restart({recovery:{...store,save(){throw Error('read only')}}})
+  f.status('Preparing')
+  await assert.rejects(f.station.write(true),/unconfirmed/)
+  assert.equal(f.station.read().canStart,false)
+  assert.equal(f.auth(),'Invalid')
+  assert.deepEqual(f.sent,[])
+})
+
+for (const change of ['revoked binding','expired connector']) {
+  test('Home Start rechecks eligibility after saving the tag ('+change+')',async t=>{
+    const f=fixture(t)
+    const store=f.store()
+    let current=true
+    const save=data=>{
+      store.save(data)
+      if (change==='revoked binding') current=false
+      else f.tick(5)
+    }
+    f.restart({bindingCurrent:()=>current,recovery:{...store,save}})
+    f.status('Preparing')
+    if (change==='expired connector') f.tick(119998)
+    assert.equal(f.station.read().canStart,true)
+    const request=assert.rejects(f.station.write(true),/unconfirmed/)
+    if (f.sent.length) f.station.detach()
+    await request
+    assert.deepEqual(f.sent,[])
+    assert.equal(f.station.read().canStart,false)
+    assert.equal(store.load().homeTags.length,1)
+  })
+}
+
+test('Saving a pending Home tag preserves the one explicit waiting Start',async t=>{
+  const f=fixture(t)
+  f.restart({allowWaitingStart:true,plugAndCharge:false})
+  f.status('SuspendedEVSE');f.tick(12000)
+  const result=assert.rejects(f.station.write(true),/rejected/)
+  assert.equal(f.sent.length,1)
+  assert.equal(f.store().load().homeTags.length,1)
+  f.station.receive([3,f.sent[0][1],{status:'Rejected'}])
+  await result
+  assert.equal(f.station.read().canStart,false)
+})
+
+test('Recent Home tags are bounded, bound to the station and saved only as digests',async t=>{
+  const f=fixture(t)
+  let seq=0
+  f.restart({makeTag:()=>String(++seq).padStart(20,'0')})
+  f.status('Preparing')
+  for (let i=0;i<130;i++) {
+    const write=assert.rejects(f.station.write(true),/rejected/)
+    f.station.receive([3,f.sent.at(-1)[1],{status:'Rejected'}])
+    await write
+  }
+  const store=f.store(),saved=store.load()
+  const tag=f.sent.at(-1)[3].idTag
+  assert.equal(saved.homeTags.length,128)
+  assert.equal(saved.homeTags.at(-1),store.homeTagKey(tag))
+  assert.notEqual(saved.homeTags.at(-1),createRecovery(f.dir,'OTHER','LAB-123').homeTagKey(tag))
+  assert.equal(fs.statSync(f.path).mode&0o777,0o600)
+  assert.doesNotMatch(fs.readFileSync(f.path,'utf8'),/0000000000000000|LAB-123|TEST-ONLY/)
+  assert.throws(()=>store.save({...saved,homeTags:[tag]}))
+  assert.throws(()=>store.save({...saved,homeTags:[...saved.homeTags,store.homeTagKey('extra')]}))
+  f.tick();f.restart();f.status('Preparing')
+  assert.equal(f.station.receive([2,'retry','Authorize',{idTag:tag}])[2].idTagInfo.status,'Invalid')
+  assert.equal(f.start().idTagInfo.status,'Accepted')
+  assert.equal(store.load().homeTags.length,128)
+  const data=JSON.parse(fs.readFileSync(f.path))
+  data.homeTags.pop()
+  fs.writeFileSync(f.path,JSON.stringify(data))
+  assert.throws(()=>f.restart())
+})
+
 test('Revocation also blocks cached Start confirmations while retaining Stop for the known ID',t=>{
   const f=fixture(t)
   let current=true

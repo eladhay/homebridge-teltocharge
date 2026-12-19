@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.19 · Private preview
+
+- Keeps delayed Home requests separate from card-free charging after a bridge restart. Before sending Start, the plugin saves a station-specific hash of the request tag. It retains up to 128 hashes and stores no raw Home tags.
+- Refuses a new Start if the record cannot be saved. Recovery of an existing session still requires fresh status and meter evidence. Restore the corresponding storage snapshot if rolling back to an older build.
+- Adds a HOOBS version check for upgrades that report success after an npm error. The setup guide now distinguishes the installed plugin directory from bridge storage.
+
 ## 0.1.0-preview.18 · Private preview
 
 - Distinguishes a pending mode change from a confirmed reboot in the HOOBS terminal guide. It now explains when to keep the bridge running and when to reconnect within five minutes for a fresh mode reading.

@@ -24,7 +24,7 @@ Treat the entire private directory and its backups as sensitive. It may contain 
 
 The HOOBS 5.1.17 backup lab found unencrypted archives with private keys and files surviving interrupted imports. Follow the [restore precautions](docs/HOOBS.md#protect-backups-and-restores).
 
-The HOOBS 5.1.8 and 5.1.17 custom UI handlers log messages. Keep credentials in the private terminal workflow. The embedded guide only opens the bridge form and shows the mode the client reports. Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `UIX_PLUGIN_NAME`), the helper advertises a static page and exits before registering any private routes. The markers select a host integration. Authentication remains the host’s responsibility.
+The HOOBS 5.1.8 and 5.1.17 custom UI handlers log messages. Keep credentials in a private, unrecorded terminal under the bridge service account. Avoid browser terminals with uncertain transport or recording. Verify the installed version and restart before sharing station credentials with the bridge. The embedded guide only opens the bridge form and shows the mode the client reports. Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `UIX_PLUGIN_NAME`), the helper advertises a static page and exits before registering any private routes. The markers select a host integration. Authentication remains the host’s responsibility.
 
 Certificate creation uses a temporary owner-only directory inside bridge storage. The one-use issuer key is encrypted with a random passphrase delivered to OpenSSL through a pipe. The wizard removes the workspace on success or error. After an abrupt process termination a private signing directory may remain. Treat it as sensitive because it can contain the server key. Keep it out of support requests.
 
@@ -33,6 +33,8 @@ Profile writes and device requests take effect independently of the platform sav
 Keep a single editor open. The plugin checks the host revision twice during **Save to Homebridge** and verifies protected settings on disk afterward. In secure browser contexts it also compares the complete configuration block with the host digest. The Homebridge save API can still replace a simultaneous edit between the final check and the write. Close the editor and verify the child settings if any save is uncertain.
 
 ## Uncertain behavior
+
+Before requesting Start, the bridge saves a one-way hash of the random Home request tag in the station’s private session record. The last 128 hashes prevent delayed requests from being accepted as new card-free authorizations. They cannot grant Start or Stop. Protect this record with the rest of the profile. Restoring an older backup also restores its earlier history.
 
 If a command times out or Home loses contact, check the car and charger directly before another action. Closing Homebridge or turning off the plugin cannot confirm that power delivery stopped. Use the manufacturer's controls if necessary.
 

@@ -39,12 +39,28 @@ Read [Protect backups and restores](#protect-backups-and-restores) before export
 
 Search the HOOBS library for `homebridge-teltocharge`. A package on npm may still be missing from the library. In a 5.1.8 client simulation, missing catalog details prevented the settings form from opening. If the listing or form is missing, stop and ask the administrator to check availability and host compatibility.
 
-After installing or upgrading, reopen the bridge, confirm the **installed version** in the plugin’s package.json and check the startup log. An “Installed” message can appear even when an older copy remains. In the lab a preview version could also lose the letter v in the list. If the wrong version loads or you see an engine mismatch, stop before enabling OCPP.
+An **Installed** or **Plugin Upgraded** banner can be misleading. In our 5.1.17 lab, npm rejected a missing version and the host reported a successful upgrade. The older build still loaded. A preview label in the client can also lose the letter v. Check the installed package and the restarted bridge before enabling OCPP.
 
 1. Confirm a restorable backup, the wallbox’s previous settings, local access to the car and charger, and a time when charging can be interrupted. **Unplug the car.** Inspection denies authorization. Keep OCPP off until the listener is ready.
 2. Use an authenticated HOOBS client and a dedicated TeltoCharge bridge. [Guided installation](https://hoobs.com/documentation/guided-installation/) lets you choose a new bridge for a listed plugin. This private preview requires a separately staged, compatible package. Do not install it globally over the hub software.
-3. Have the administrator confirm the plugin’s actual bridge storage directory, service account, compatible Node runtime and local OpenSSL or LibreSSL. Use the absolute path returned by Homebridge’s `api.user.storagePath()` for this bridge, with no trailing slash. The stock 5.1.8 server code uses `/var/lib/hoobs/<bridge-id>`. Verify the path on the target host before using it. The service account must own the directory, and groups and other users must lack write access. Stop if the directory is shared, its ownership is unclear or your terminal cannot run as that service account. Keep the host’s permissions intact.
-4. Use an unrecorded terminal with alternate-screen support. Run the command above again for each action. Enter private values only at the prompts. Do not pass options, redirect output, share a screen or copy a transcript. The guide cannot check the HOOBS login or prove bridge isolation. Confirm both before typing `BRIDGE`.
+3. Ask the administrator to verify the bridge service account, its Node version, local OpenSSL or LibreSSL and the absolute storage path from Homebridge’s `api.user.storagePath()`. The service account must own that directory. Groups and other users must lack write access. Keep the hub’s permissions intact.
+4. Use an existing private, unrecorded, interactive shell as the service account with alternate-screen support. One option where authorized is a host-verified SSH session from Terminal on your Mac to the hub. [HOOBS describes its terminal options](https://hoobs.com/documentation/how-to-access-the-terminal/). Keep the HOOBS login, terminal password and station credentials separate. Avoid typing secrets into a browser terminal. If you cannot verify the account, terminal privacy or bridge isolation, stay in demo. Do not enable remote access or use administrator privileges to work around an access problem.
+
+### Verify the installation
+
+In both Linux packages we examined, the bridge storage path was `/var/lib/hoobs/<bridge-id>`. The plugin directory was `node_modules/homebridge-teltocharge` inside that folder. Confirm the actual locations with the administrator. In the installed plugin directory **on the hub**, run the first three checks.
+
+```sh
+node -p "const p = require('./package.json'); [p.name, p.version].join(' ')"
+node -v
+openssl version
+```
+
+Compare the reported name and exact version with the installer you reviewed. Check that the shell and the bridge service both use supported Node versions. After the dedicated bridge restarts, look for the plugin loading without errors. In the lab the startup line omitted the version. A fresh HomeKit read of the **demo outlet’s firmware revision** matched the loaded plugin version, even after a failed upgrade. Use this cross-check if your controller exposes it. This value identifies the plugin in our demo. Check the wallbox firmware in Teltonika.
+
+**Stop if the version or the restart is uncertain.** Keep the exact previous installer for rollback. The bridge’s dependency list can contain a version range.
+
+Run `node tools/hoobs-setup.cjs` from the installed plugin directory and choose `status` first. Supply the **bridge storage path** without a trailing slash when asked. An empty profile can be normal on a new installation. Confirm the path independently before creating one. Run the tool again for each action. Enter private values only at the prompts. Do not pass options, redirect output, share a screen or copy a transcript. The guide cannot check the HOOBS login or prove bridge isolation. Confirm both before typing `BRIDGE`.
 
 ## Connect and inspect
 
