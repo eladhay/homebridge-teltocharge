@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.1
+
+- The running OCPP listener warns in the Homebridge log four weeks, two weeks, one week and one day before its server certificate expires, and again at expiry. Each warning includes the UTC expiry time and how to renew. Startup or wake produces one reminder for any missed deadlines.
+- Added the Verified by Homebridge badge and a [renewal and rollback guide](docs/INSTALL.md#renew-the-server-certificate). Upgrading preserves credentials, pairing and charger settings. Renewal stays manual.
+
 ## 0.1.0
 
 - Check the session and request Start or Stop from a single Apple Home outlet. A car waiting for its timer can have an open session with no power draw.

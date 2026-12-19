@@ -27,7 +27,7 @@ The wizard checks file ownership and Unix permissions as soon as you open it. Us
 If the UI manages your plugins, skip this section. For a manually managed server, check that `npm root -g` under the service installation points to the directory Homebridge actually searches. Use the account authorized to manage that installation. Install one copy only.
 
 ```sh
-npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.1.0
+npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.1.1
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -160,8 +160,22 @@ The wizard creates a dedicated public root and a 365-day server certificate with
 
 - The Homebridge account owns the storage root. It must not be writable by group or other users. Its `teltocharge` directory uses `0700` and regular private files use `0600`. Avoid symlinks and shared files.
 - `connection.json` binds the station, digest, network, mode and permissions. New profiles also contain a random private outlet identifier. Older wizard profiles use their first serial for the outlet, so a typo correction may retain that earlier value privately as the outlet identifier. Station checks always use the current serial. Certificate sets use `key.pem`, `cert.pem`, `root.pem` or numbered variants after replacement. Session state, diagnostics and one-use consent records live in the same private directory.
-- **Security → Replace or renew credentials** creates a new root and password. Store both, restart the child, import the new public root, update the password on the phone and confirm Checks. Retain the previous password and root until the new set works. **Restore previous set** reselects the last saved credentials. Restart the child and select the prior root and password in the app. The plugin cannot show an old password.
 - If the network address must change permanently, plan a new certificate and matching profile with the host administrator. Changing the address in ordinary Homebridge settings alone will not move the listener. Preserve the old private directory and original settings until the replacement works.
+
+### Renew the server certificate
+
+Open **Plugin Config → Security** and look for **Server certificate expires**. Plan to renew before that UTC date, 365 days after the wizard issued the server certificate. The public root has a longer lifetime. A plugin update does not extend either certificate. Homebridge logs the expiry time in UTC starting four weeks in advance, even if the charger is disconnected. Check the date yourself if the child bridge has been offline.
+
+If the original installation used an external certificate, follow the issuer’s renewal procedure with the host administrator. The steps below apply to profiles created in the wizard.
+
+1. End any session, confirm zero power and unplug. Pause Home automations for the outlet. Resolve pending charger changes in **Checks** or **Access** before renewing. [Back up Homebridge and the private storage](#prepare-a-backup). Keep the existing password and public root available for rollback.
+2. Open **Plugin Config → Security → Replace or renew credentials**. Read and tick both confirmations, then choose **Replace credentials** once. This **immediately** replaces the server certificate, public root and password on disk. Only the previous set is kept.
+3. Save the new **40-character hex password** in your password manager before leaving the screen. It clears after five minutes and cannot be shown again. Choose **Download PEM** and transfer the new public root to Files on your phone. Keep the private key on the bridge.
+4. Choose **Restart Child Bridge** for TeltoCharge. Keep the existing pairing, address, identity and access settings.
+5. In the Teltonika app, open **Settings → Connectivity → OCPP**. Keep **Level 2**. Use **Certificate Management → +** to import the new PEM and select it under **Root certificate**. Paste the new hex password and tap **Save & Connect** once.
+6. Reopen **Plugin Config**. Confirm the new expiry in **Security**. In **Checks**, verify the station identity and a fresh **Available** report with the cable out. Resume your automations after checking the connection.
+
+If the new set fails, [check the connection](#diagnose-a-connection) before replacing anything again. If the previous certificate is still valid and you have its password and public root, open **Security → Replace or renew credentials → Restore previous set** with the vehicle unplugged. Restart the child and select the previous root and password in Teltonika. Repeat the connection checks. Replacing credentials a second time discards the older rollback set.
 
 ## Roll back or remove
 
@@ -171,7 +185,7 @@ The wizard creates a dedicated public root and a 365-day server certificate with
 
 ### Return to charging without the plugin
 
-If you have no trusted earlier installation, return to your previous charging setup. This applies to first-time users of 0.1.0. Avoid downgrading to an unpublished test build.
+If you have no trusted earlier installation, return to your previous charging setup. Avoid downgrading to an unpublished test build.
 
 1. If the plugin is trusted and connected, cancel unclaimed changes. If you changed the wallbox mode, [restore and verify the recorded value](#recover-a-mode-change) in Access while OCPP is still connected. Restore the previous OCPP and authorization settings in Teltonika.
 2. For a planned pause with a trusted plugin, choose **Recovery guide → Stage Off**, save and restart the dedicated child. Keep its pairing. If the child was isolated because of a suspected fault, leave it stopped.

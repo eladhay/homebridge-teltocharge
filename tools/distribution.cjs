@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict')
 
 // No publishing commands here. A reviewed release requires an intentional
-// manifest and lockfile change. Only the planned first version is accepted.
+// manifest and lockfile change. Only the planned public version is accepted.
 function distribution(pkg) {
   const name='homebridge-teltocharge'
   const project='https://github.com/eladhay/'+name
@@ -22,7 +22,7 @@ function distribution(pkg) {
     return 'preview'
   }
   assert.equal(Object.hasOwn(pkg,'private'),false)
-  assert.equal(pkg.version,'0.1.0')
+  assert.equal(pkg.version,'0.1.1')
   assert.deepEqual(pkg.publishConfig,{access:'public',registry:'https://registry.npmjs.org/'})
   return 'release'
 }
