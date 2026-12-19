@@ -25,11 +25,13 @@ module.exports=function register(api) {
   const {Service,Characteristic:C,HapStatusError,HAPStatus:H,uuid}=api.hap
   const unavailable=()=>new HapStatusError(H.SERVICE_COMMUNICATION_FAILURE)
   function disable(accessory) {
-    const outlet=accessory.getService(Service.Outlet)
-    if (!outlet) return
     const fail=async()=>{throw unavailable()}
-    outlet.getCharacteristic(C.On).onGet(fail).onSet(fail).updateValue(unavailable())
-    outlet.getCharacteristic(C.OutletInUse).onGet(fail).updateValue(unavailable())
+    // Every cached Outlet starts inert, including any unexpected subtypes.
+    for (const outlet of accessory.services) {
+      if (outlet.UUID!==Service.Outlet.UUID) continue
+      outlet.getCharacteristic(C.On).onGet(fail).onSet(fail).updateValue(unavailable())
+      outlet.getCharacteristic(C.OutletInUse).onGet(fail).updateValue(unavailable())
+    }
   }
   class Platform {
     constructor(log,config) {
@@ -88,8 +90,21 @@ module.exports=function register(api) {
         this.demoPulse.unref()
         this.log.info('EV Charger Demo uses a virtual car. No listener is running.')
       } else {
-        this.connection=openServer(binding,refresh,this.log)
-        this.connection.ready.catch(()=>disable(a))
+        const connection=this.connection=openServer(binding,refresh,this.log)
+        // Older hosts finish adding cached accessories after configureAccessory.
+        // Retire only our simulator, after both registration and a successful bind.
+        connection.ready.then(()=>{
+          if (this.stopped || !this.registered || this.connection!==connection) return
+          const demoId=uuid.generate(ID+'/simulator')
+          const oldDemo=this.cached.filter(item=>item.UUID===demoId)
+          if (!oldDemo.length || !binding.bindingCurrent()) return
+          try {
+            api.unregisterPlatformAccessories(ID,ALIAS,oldDemo)
+            this.cached=this.cached.filter(item=>item.UUID!==demoId)
+          } catch {
+            this.log.warn('Demo outlet removal failed. The real outlet is still enabled. Check the cache on the next restart.')
+          }
+        },()=>disable(a))
         if (config.mode==='inspect') this.log.warn('Inspection only. Authorizations are denied. Keep the car unplugged.')
       }
       const station=this.connection.station
@@ -130,6 +145,7 @@ module.exports=function register(api) {
       })
       if (!cached) api.registerPlatformAccessories(ID,ALIAS,[a])
       else api.updatePlatformAccessories([a])
+      this.registered=true
     }
   }
   api.registerPlatform(ID,ALIAS,Platform)

@@ -8,7 +8,9 @@ For a HOOBS lab, follow the [separate HOOBS steps](HOOBS.md) for the terminal se
 
 ### Prepare a backup
 
-1. Verify the Homebridge and Node versions, the plugin installation directory and the account running both the UI and the bridge. The wizard needs shared access to Homebridge storage as the same user. Check that `openssl version` works on that account’s service PATH. The first test host used Homebridge 2.5.1, Homebridge UI 5.30.2 and LibreSSL 3.3.6. Use Homebridge 2 for new installations, with Node 22.12 or later on the 22 line, Node 24 or Node 26. On an existing Homebridge 1.11.4 host, use Node 22.12+ on the 22 line or Node 24 and review the [host dependency notice](../SECURITY.md#host-versions).
+The wizard checks file ownership and Unix permissions as soon as you open it. Use macOS or Linux with one service account for Homebridge and the UI. That account must own the storage directory. Choose a real directory that other users and groups cannot write to. Native Windows lacks the ownership check used by the wizard. The standalone HTML demo works independently of these requirements.
+
+1. Verify the Homebridge and Node versions, the plugin installation directory and that `openssl version` works on the service account’s PATH. The first test host used Homebridge 2.5.1, Homebridge UI 5.30.2 and LibreSSL 3.3.6. Use Homebridge 2 for new installations, with Node 22.12 or later on the 22 line, Node 24 or Node 26. On an existing Homebridge 1.11.4 host, use Node 22.12+ on the 22 line or Node 24 and review the [host dependency notice](../SECURITY.md#host-versions).
 2. Save a Homebridge backup using the UI and verify that it is readable and restorable. Keep an independent private copy of the existing plugin version and the whole `teltocharge` directory, if present. Confirm that the backup includes the child bridge settings and pairing data. Never upload a production backup with a bug report.
 3. Record the original charger settings on the owner's device. Include the OCPP server, security profile, root certificate, authorization mode, plug-in behavior and existing limits. A station already controlled by another operator needs a plan to restore that service. Do not overwrite it as an experiment.
 4. Check local reachability. The charger initiates an encrypted connection to a stable private IPv4 address on the same subnet. Bluetooth is used by the phone app. Avoid interface wildcards, guest isolation, internet exposure and forwarding. Use an authenticated Homebridge UI over HTTPS or locally on the bridge. Do not enter setup secrets over untrusted HTTP.
@@ -22,7 +24,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.16.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.17.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -30,7 +32,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.16.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.17.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -50,20 +52,30 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.16.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.17.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
-For a custom plugin path use its supported local package manager and the same tarball. Do not install duplicate copies. If the UI needs a restart for discovery, plan for that interruption. The plugin initially has no listener. Open **Plugins → TeltoCharge → Plugin Config**. Use **Start setup**, then follow [Bridge and Security](../README.md#2--choose-the-network-and-station). The child bridge and pairing remain under Homebridge’s control. The wizard never restarts a service.
+For a custom plugin path use its supported local package manager and the same tarball. Do not install duplicate copies. If the UI needs a restart for discovery, plan for that interruption. The plugin initially has no listener.
 
-**Existing installation.** Upgrade only when idle with a backup. Keep the platform, serial and child bridge identity unchanged. Restart the child when the new version is installed. Existing profiles use their current key, certificate and password hash. The editor opens Checks and never silently reissues credentials. If you have an external issuer or use a DNS name, retain the original trusted URL and root. Automatic replacement is limited to wizard-created profiles. There is no recoverable transaction record for a session started before this version was installed.
+### Configure the child bridge
+
+1. In **Plugins**, open **Plugin Actions → Plugin Config** on the TeltoCharge card. Select **Start setup**, then follow [Bridge and Security](../README.md#2--choose-the-network-and-station). Save inside the wizard, wait for verification and close it. The wizard never restarts a service.
+2. For a new child, open **Plugin Actions → Set Up Child Bridge**. Enable **Use Child Bridge**, keep Apple Home (HAP) enabled and save. The child’s HomeKit port is separate from the OCPP port. Restart the parent once for discovery. This interrupts all bridges briefly.
+3. Reopen **Plugin Config → Checks** and confirm the secure listener is running before changing OCPP. After connecting the charger and choosing access, use **Plugin Actions → Child Bridge Config** to see the child’s pairing QR code. Pair the child once.
+
+### Keep the original pairing
+
+**Existing charger profile.** Upgrade only when idle and unplugged with a verified backup. Keep the platform, serial and child bridge identity unchanged. Restart the child when the new version is installed. Existing profiles use their current key, certificate and password hash. The editor opens Checks and never silently reissues credentials. If you have an external issuer or use a DNS name, retain the original trusted URL and root. Automatic replacement is limited to wizard-created profiles.
+
+**Sessions from an older build.** Early builds such as preview.8 did not save a transaction record. After an upgrade, a fresh Charging report can turn the tile On while Stop is unavailable. The plugin refuses to guess the transaction ID. Check power in the car and use the vehicle controls to stop if necessary.
 
 ## How saving works
 
 | Action | Effect |
 | --- | --- |
 | Try the demo | Uses sample states in the editor. Staging the optional demo outlet requires a separate save. |
-| Create credentials | Writes the local inspection profile immediately. The password is returned once. Store it before closing or waiting five minutes. |
+| Create credentials | Writes the local inspection profile immediately. Store the one-time password before saving, closing the editor or hiding it permanently. It clears after five minutes. Confirm that you saved it when prompted on the review screen. |
 | Stage settings | Opens a local review. **Back** discards that review. Use **Save to Homebridge** in the review to submit the platform settings. The outer Save button stays disabled. |
 | Apply and stage settings | Applies the private access policy immediately, then stages matching Homebridge settings. A mismatched revision prevents the old listener from approving new starts. Restart the child after saving, even if the visible mode is unchanged. |
 | Set a wallbox mode | Queues one owner-approved request on the current listener for up to five minutes. Restarting the bridge expires it. Closing or cancelling the modal does not cancel it. Use Cancel queued request while it is still unclaimed. |
@@ -79,7 +91,7 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 
 | Observation | What to check |
 | --- | --- |
-| Plugin Config is missing or blank | Check the installed preview version, Homebridge UI support, authentication and whether the package includes the custom UI files. Homebridge UI 5.30.2 supplies the runtime markers used by the wizard. Do not set them manually. The fallback schema exposes only four settings and cannot issue credentials. |
+| Plugin Config is missing or blank | Check the installed plugin version, Homebridge UI support, authentication and whether the package includes the custom UI files. Homebridge UI 5.30.2 supplies the runtime markers and save functions tested with this wizard. Do not set markers manually. The fallback schema exposes only four settings and cannot issue credentials. |
 | No private IPv4 address | Verify the physical connection on the server. Choose a stable LAN address on the charger subnet. A loopback address works only for tests. |
 | No recent report | Compare child mode, address and port against the private profile. Save and start the child. Check permissions, certificate dates, OpenSSL availability and the child log. |
 | Listener unavailable | Check whether the selected address still belongs to the server or another service is using the port. Restore the original address when possible. Do not bypass certificate checks. |

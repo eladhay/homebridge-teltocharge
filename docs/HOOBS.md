@@ -11,13 +11,15 @@ Use Homebridge 2 for new installations. Existing Homebridge 1.11.4 integrations 
 
 The lab used the JavaScript components on macOS. A managed hub install, native modules, Apple Home pairing and live vehicle behavior remain unverified.
 
+**After a disconnect**, the tested HOOBS 5.1.17 accessory list could still show the last power state. Fresh HomeKit reads returned unavailable. Check the vehicle and the current connection in `status` before relying on a dashboard reading.
+
 The terminal guide handles private credentials and permissions. The client manages the bridge. Some clients show the four configuration fields directly. If the client loads the plugin’s custom page, use **Show bridge fields**. This asks the host to show the form. The page itself cannot provision a station, save a configuration or read credentials.
 
 <img src="images/setup-hoobs.png" alt="TeltoCharge setup guide for the HOOBS lab, with terminal demo and bridge form steps" width="660">
 
 The screenshot uses sample data. We tested the settings components from the 5.1.8 Mac client, its form and the 5.1.8 server’s page builder with a simulated hub. The form restored all four fields after a simulated save. In a separate test, the 5.1.17 page builder and editor opened the guide without touching the client’s Save button or requesting private settings. An authenticated client connected to a real hub, pairing and physical charging still need testing.
 
-**Wait before saving.** The Mac client collects edits for 250 milliseconds. In the lab an immediate save kept the previous values. Wait at least one second after your last edit and check that **Form reports** shows the intended mode. This message describes the form in memory. Save, reopen settings and check the name, mode, address and exact port. The client may use a slider for the port. If a value differs, stop and correct it before connecting a station. Never rely on a mode change until the restarted bridge confirms it.
+**Wait before saving.** The Mac client collects edits for 250 milliseconds. In the lab an immediate save kept the previous values. Wait at least one second after your last edit. If the embedded guide is visible, check that **Form reports** shows the intended mode. This message describes the form in memory. Save, reopen settings and check the name, mode, address and exact port. The client may use a slider for the port. If a value differs, stop and correct it before connecting a station. Never rely on a mode change until the restarted bridge confirms it.
 
 ## Start with the demo
 
@@ -27,7 +29,7 @@ From the reviewed plugin package directory, run this in a private interactive te
 node tools/hoobs-setup.cjs
 ```
 
-Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port and requires no storage path. To try an Apple Home outlet on an isolated installation, select **demo** in the HOOBS form. It has a separate identity. Wait for **Form reports demo**, save, check the dedicated bridge restarts and verify the saved values when you reopen the form.
+Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port and requires no storage path. To try an Apple Home outlet on an isolated installation, select **demo** in the HOOBS form. It has a separate identity. Wait at least one second, check **Form reports demo** if shown, save and confirm that the dedicated bridge restarts. Reopen the form to verify the saved values.
 
 ## Prepare a dedicated bridge
 
@@ -39,7 +41,7 @@ On installation or upgrade, reopen the bridge, confirm the **installed version**
 
 1. Confirm a restorable backup, the wallbox’s previous settings, local access to the car and charger, and a time when charging can be interrupted. **Unplug the car.** Inspection denies authorization. Keep OCPP off until the listener is ready.
 2. Use an authenticated HOOBS client and a dedicated TeltoCharge bridge. [Guided installation](https://hoobs.com/documentation/guided-installation/) lets you choose a new bridge for a listed plugin. This private preview requires a separately staged, compatible package. Do not install it globally over the hub software.
-3. Have the administrator confirm the plugin’s actual bridge storage directory, service account, compatible Node runtime and local OpenSSL or LibreSSL. Use the absolute path returned by Homebridge’s `api.user.storagePath()` for this bridge, with no trailing slash. The stock 5.1.8 server code uses `/var/lib/hoobs/<bridge-id>`. Verify the path on the target host before using it. Stop if the directory is shared, its ownership is unclear or your terminal cannot run as that service account. Keep the host’s permissions intact.
+3. Have the administrator confirm the plugin’s actual bridge storage directory, service account, compatible Node runtime and local OpenSSL or LibreSSL. Use the absolute path returned by Homebridge’s `api.user.storagePath()` for this bridge, with no trailing slash. The stock 5.1.8 server code uses `/var/lib/hoobs/<bridge-id>`. Verify the path on the target host before using it. The service account must own the directory, and groups and other users must lack write access. Stop if the directory is shared, its ownership is unclear or your terminal cannot run as that service account. Keep the host’s permissions intact.
 4. Use an unrecorded terminal with alternate-screen support. Run the command above again for each action. Enter private values only at the prompts. Do not pass options, redirect output, share a screen or copy a transcript. The guide cannot check the HOOBS login or prove bridge isolation. Confirm both before typing `BRIDGE`.
 
 ## Connect and inspect
@@ -65,7 +67,8 @@ On installation or upgrade, reopen the bridge, confirm the **installed version**
 ## Enable control or recover
 
 - `manual` requires separate consent for paired Apple Home users and automations. Match **Connection** to `manual` in HOOBS, save, restart and verify again. Pair the bridge in Apple Home with its private HOOBS pairing code. Test from Apple Home with the car app available to confirm power and stop independently.
-- `card` permits cable access on compatible modes. Anyone with physical access may be able to charge. `request` separately queues **one persistent** adjacent change between modes 0, 1 and 2. Record the original value first. An unclaimed request expires at the next listener restart or after five minutes, whichever comes first. Check readback with `status`. `cancel` withdraws an unconsumed request. Use `ack` only after independently confirming an actual reboot and the resulting mode. [Recovery details](INSTALL.md#recover-a-mode-change) explain the required checks.
+- `card` requires manual control, a verified wallbox mode and an empty local tag list. It permits cable access on compatible modes. Anyone with physical access may be able to charge. Restart the dedicated bridge and verify `status` after granting this permission.
+- `request` separately queues **one persistent** adjacent change between modes 0, 1 and 2. Record the original value first. An unclaimed request expires at the next listener restart or after five minutes, whichever comes first. Check readback with `status`. `cancel` withdraws an unconsumed request. Use `ack` only after independently confirming an actual reboot and the resulting mode. [Recovery details](INSTALL.md#recover-a-mode-change) explain the required checks.
 - Grants and wallbox changes need fresh bridge and connector reports within 15 seconds. A stale report requires waiting for the next charger update and repeating the review. Read-only offline authorization settings cannot establish what happens during a real outage.
 - Restore any persistent mode changes and verify the original value before using `inspect` to withdraw control. Restore the original OCPP settings in the charger app before selecting `off` in HOOBS. Closing the guide or stopping the bridge cannot stop a real charge or undo a wallbox setting.
 - Use `rotate` before certificate expiration or for a lost password. Save the new password, restart the bridge, import the new root and recheck the connection. `rollback` restores only the previous credentials and requires that earlier password. Neither action resets permissions or the charger. Private files remain under `teltocharge/` in the bridge storage. Do not move keys into the client or remove guard files.

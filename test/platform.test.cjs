@@ -59,3 +59,32 @@ test('Restart retains a demo identity and revokes disabled cached handlers',asyn
   assert.deepEqual(await c.home(restored).read(),[false,false])
   c.close()
 })
+test('Off and Demo reject reads and paired writes on every cached physical outlet',async t=>{
+  const seed=await runtime()
+  const {Service,Characteristic:C,uuid,HAPStatus:H}=seed.api.hap
+  const id='homebridge-teltocharge'
+  const device=new seed.api.platformAccessory('EV Charger',uuid.generate(id+'/charger/SAMPLE'))
+  device.addService(Service.Outlet,'EV Charger')
+  // A stray second service otherwise accepts writes locally without a handler.
+  device.addService(Service.Outlet,'Old outlet','extra').updateCharacteristic(C.On,true)
+  seed.api.registerPlatformAccessories(id,'TeltoCharge',[device])
+  const cache=JSON.stringify(seed.api.platformAccessory.serialize(device))
+  seed.close()
+  const paired={isAuthenticated:()=>true}
+  const unavailable=code=>code===H.SERVICE_COMMUNICATION_FAILURE
+  for(const mode of ['off','demo']) {
+    const host=await runtime()
+    t.after(host.close)
+    const restored=host.api.platformAccessory.deserialize(JSON.parse(cache))
+    host.launch({mode},[restored])
+    const outlets=restored.services.filter(service=>service.UUID===Service.Outlet.UUID)
+    assert.equal(outlets.length,2)
+    for(const outlet of outlets) {
+      const on=outlet.getCharacteristic(C.On)
+      for(const value of [false,true])
+        await assert.rejects(on.handleSetRequest(value,paired),unavailable,`${mode} allowed ${outlet.displayName} to set On to ${value}`)
+      await assert.rejects(on.handleGetRequest(),unavailable)
+      await assert.rejects(outlet.getCharacteristic(C.OutletInUse).handleGetRequest(),unavailable)
+    }
+  }
+})

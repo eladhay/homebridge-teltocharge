@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.17 · Private preview
+
+- Retires the saved demo outlet when the real listener starts. Existing charger accessories retain their own identities.
+- Disables every restored Outlet service before activating the selected one. An extra cached outlet can no longer acknowledge a command without acting on it.
+- Corrects the Homebridge UI menu names, setup permissions and password confirmation steps. Explains old sessions during upgrades and stale HOOBS readings after disconnects.
+
 ## 0.1.0-preview.16 · Private preview
 
 - Expires queued wallbox mode changes at listener restart. A cancelled request brought back by a backup cannot change the wallbox on the new listener. Review expired requests in Access and cancel them before making a new choice.

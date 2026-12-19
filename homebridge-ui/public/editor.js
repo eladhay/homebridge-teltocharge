@@ -223,7 +223,7 @@
         statusRow('In use','The charger reports power delivery.',run,lost?'Unknown':run?'Yes':'No'))}
       ${actions(...['Ready','Waiting','Charging','Offline'].map(v=>button('sim-'+v,v,sim===v?'primary':'')))}
       ${msg(({Waiting:'The car is waiting for its timer. The session stays open.',Charging:'The car is drawing power in this example.',Ready:'The cable is connected with no open session.',Offline:'Live status is unknown. Home controls are unavailable.'})[sim])}
-      ${!s.configured?box('<h3>Try an outlet in Apple Home</h3><p class="hint">A separate simulated outlet is available after saving and restarting the bridge. It has no network listener.</p>'+actions(button('stage-demo','Stage demo outlet'))):''}
+      ${!s.configured?box('<h3>Try an outlet in Apple Home</h3><p class="hint">Save the demo and follow the child bridge instructions for a separate virtual outlet. It opens no OCPP listener.</p>'+actions(button('stage-demo','Stage demo outlet'))):''}
       ${actions(go(0,'Back'),go(s.configured?4:1,s.configured?'Check connection':'Set up a real charger','primary'))}`
   }
   const identityFields=()=>input('identity','Charger point identity',draft.identity,'maxlength="25"')+
@@ -245,7 +245,7 @@
       ${msg('Keep this port private. Avoid port forwarding. The charger connects to the bridge over Wi-Fi or Ethernet.')}
       ${actions(go(0,'Back'),button('network','Review security →','primary',!options))}`)
   }
-  const credentials=()=>secret?box(`<h3>Save this password now</h3><p>Store the 40 hex characters privately. You cannot retrieve them after closing the editor or after five minutes.</p>
+  const credentials=()=>secret?box(`<h3>Save this password now</h3><p>Store the 40 hex characters in a password manager before saving or closing this editor. The password clears after five minutes.</p>
     <input readonly aria-label="One-time OCPP password" autocomplete="off" type="password" id="tc-secret" value="${html(secret)}">
     ${actions(button('reveal','Show password'),button('forget','Hide permanently'),button('copy-secret','Copy password','primary'))}`):''
   function security(){
@@ -263,7 +263,7 @@
           <details><summary>Copy public PEM instead</summary>${button('pem','Show certificate')}<div id="tc-pem"></div></details>`:
          '<p>Your original setup manages the root separately. Keep the certificate already trusted by the station.</p>'}
          <small>Server certificate expires ${html(s.expiresAt?.slice(0,10)||'on the date stated in the certificate')}.</small>`)+
-      (!s.aligned?msg('Store the password, stage the connection and choose Save to Homebridge. Set up a child bridge and restart it before connecting the phone.'):'')+
+      (!s.aligned?msg('Stage the connection, confirm you saved the password if asked, then choose Save to Homebridge. Check the child bridge and listener before connecting the charger.'):'')+
       (s.canRotate?`<details><summary>Replace or renew credentials</summary><p>Replacement writes a new password and root immediately. Keep the previous password and root for rollback. Restart the child and update both fields in Teltonika. Only one previous set is kept.</p>
         ${unplug()}${tick('backup','I have saved a backup and can reconfigure the phone.') }
         ${actions(s.canRollback?button('rollback','Restore previous set','danger'):'',button('rotate','Replace credentials'))}</details>`:'')+
@@ -303,7 +303,7 @@
         <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>`,'panel')+
       msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
       offlineDiagnostics(ok?l.offlineSettings:null)+
-      (!s.child?msg('In Homebridge → Plugins → TeltoCharge, open Bridge Settings, enable a child bridge and save. The first addition requires one parent restart. Reopen Plugin Config afterward.'):'')+
+      (!s.child?msg('After saving, choose Plugin Actions → Set Up Child Bridge. Enable Use Child Bridge, save and restart the parent once. Reopen Plugin Config afterward.'):'')+
       (!s.aligned&&s.mode==='manual'&&s.child?tick('reactivate','I verified the unplugged charger and approve reactivating this manual profile, including its existing card-free and tag permissions.'):'')+
       actions(go(3,'Phone'),(!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):''),go(5,'Review access →','primary'))
   }
@@ -329,7 +329,7 @@
   }
   function access(){
     const can=ready(s),tags=s.hasAllowedTags
-    return heading('Choose who can charge','Apple Home control and card-free charging are separate choices. Neither changes the vehicle timer or electrical limits.')+
+    return heading('Choose who can charge','Card-free charging requires Apple Home control and separate permission. Both leave the vehicle timer and electrical limits unchanged.')+
       (s.live?.native?.value?msg('Charger reports '+html(modes[s.live.native.value])+' (mode '+html(s.live.native.value)+'). OCPP security stays at Level 2.'):'')+
       nativePanel()+
       box(`<h3>Bridge permissions</h3><p class="hint">${s.mode==='manual'?'Home control is enabled in the private profile.':'Inspection currently denies all charging authorization.'}</p>
@@ -348,11 +348,11 @@
   }
   function home(){
     return heading('Pair with Apple Home','Keep an existing pairing. Add the dedicated child only once.')+
-      box(`<ol><li>Save your staged settings in Homebridge. In <strong>Plugins → TeltoCharge → Bridge Settings</strong>, enable a dedicated child if needed. Its first setup requires a parent restart.</li>
-       <li>Open the child bridge settings or pairing view to display its QR code. Keep the code private.</li>
+      box(`<ol><li>After saving, choose <strong>Plugin Actions → Set Up Child Bridge</strong> if needed. Enable <strong>Use Child Bridge</strong>, save and restart the parent once.</li>
+       <li>Open <strong>Plugin Actions → Child Bridge Config</strong> for the pairing QR code. Keep the code private.</li>
        <li>In Apple Home, tap <strong>+ → Add Accessory</strong>, scan the child QR and choose a room for <strong>${html(name)}</strong>.</li></ol>`)+
       msg(s.mode==='manual'&&s.aligned&&s.child&&!problem(s)?'Test only when immediate charging is acceptable. Check the vehicle before each tap.':'Controls are not ready. Finish inspection, enable access and save the matching configuration first.','attention')+
-      box(`<h3>Confirm the first session</h3><p>When ready, plug in and check the car. A card-free session may open automatically. If none opens, tap On once. Verify power in the car, then tap Off and confirm delivery stops.</p>
+      box(`<h3>Confirm the first session</h3><p>When ready, plug in and check the car. A card-free session may open automatically. If none opens and Checks shows Start available, tap On once. Verify power in the car. When Stop is available, tap Off once and confirm delivery stops.</p>
       <p><strong>On</strong> can mean the car is waiting. <strong>In Use</strong> follows a fresh Charging report. A failed tap may still complete. Use the vehicle controls if needed.</p>`)+
       actions(go(5,'Access'),go(4,'View live checks','primary'))
   }
@@ -465,8 +465,9 @@
     $('connection').className='pill ok'
     view.innerHTML=`<div class="kicker">Saved</div><h2>Homebridge settings verified</h2>
       <p>Close this window. ${mode==='off'?'Restart the bridge to stop the plugin. This does not stop charging.':
-        s.child?'Restart only the TeltoCharge child. Reopen Plugin Config to check its status.':
-        'In Plugins → TeltoCharge → Bridge Settings, enable a dedicated child and save. Its first setup requires a parent restart, which briefly interrupts other bridges.'}</p>
+        s.child?'Select Restart Child Bridge for TeltoCharge. Reopen Plugin Config to check its status.':
+        'Choose Plugin Actions → Set Up Child Bridge. Enable Use Child Bridge, keep Apple Home (HAP) enabled and save. Restart the parent once. This briefly interrupts other bridges.'}</p>
+      ${mode==='demo'&&!s.child?msg('After restart, open Plugin Actions → Child Bridge Config and scan the child QR code in Apple Home.') : ''}
       ${mode==='inspect'?msg('Keep the car unplugged. Reopen Checks and confirm the listener before connecting the phone.','attention'):''}`
     host.fixScrollHeight?.()
   }

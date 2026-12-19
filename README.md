@@ -4,7 +4,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.16** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.17** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
 
 **Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -14,7 +14,11 @@ These are screenshots of the plugin editor rendered with Homebridge UI 5.30.2 an
 
 ## Try it without a charger
 
-Open **Plugins → TeltoCharge → Plugin Config → Start → Try the demo**. Choose Ready, Waiting, Charging or Offline. You can also stage a separate demo outlet on a new installation. It has its own identity and opens no network listener.
+After installing the plugin, open **Plugins** and choose **Plugin Actions → Plugin Config → Start → Try the demo** on its card. Choose Ready, Waiting, Charging or Offline. Close the editor to finish without changing settings.
+
+Before creating a charger profile, you can also choose **Stage demo outlet → Save to Homebridge**. Follow the child bridge instructions after saving to see **EV Charger Demo** in Apple Home. This virtual outlet has its own identity and opens no OCPP listener.
+
+When you switch to Inspect or Manual, the bridge removes the saved demo outlet once the real listener starts. Keep the child paired. Add the real outlet to any scenes or automations you want to use. Demo automations never transfer to a physical charger.
 
 Without Homebridge, download the repository ZIP, unpack it and open [demo/TeltoCharge.html](demo/TeltoCharge.html) locally. Move the simulated clock from 12:59 AM to 1:00 AM and try Stop and Start. No software installation or login is required for this offline example.
 
@@ -34,9 +38,13 @@ Without Homebridge, download the repository ZIP, unpack it and open [demo/TeltoC
 
 Use **one backend** for the wallbox. An existing Homebridge server on the same local network can handle this directly. HOOBS 5.1.8 falls outside the supported range. The 5.1.17 test build includes a compatible bridge library, but a managed hub remains unverified. For a separate simulator experiment, see the [HOOBS setup screen and terminal guide](docs/HOOBS.md).
 
-Use Homebridge 2 for a new installation. The reference setup uses Homebridge 2.5.1, Homebridge UI 5.30.2 and a local OpenSSL or LibreSSL executable. Node 22.12 or later on the 22 line, Node 24 and Node 26 are supported. Existing Homebridge 1.11.4 installations can use Node 22.12+ on the 22 line or Node 24. See the [host dependency notice](SECURITY.md#host-versions). The UI and bridge must share the same service account and storage. Use the private package on an isolated test host first. [Installation instructions](docs/INSTALL.md#install-the-private-preview) cover packaging, the Homebridge plugin directory, permissions and rollback.
+Use Homebridge 2 for a new installation. The reference setup uses Homebridge 2.5.1 and Homebridge UI 5.30.2. Use Node 22.12 or later on the 22 line, Node 24 or Node 26. Existing Homebridge 1.11.4 installations can use Node 22.12+ on the 22 line or Node 24. See the [host dependency notice](SECURITY.md#host-versions).
 
-Open the plugin settings in an authenticated Homebridge UI on the server itself or over trusted HTTPS. Select **Start setup**. For an existing installation, the editor opens **Checks** and preserves the existing profile. There is no need to pair an existing child again.
+The wizard needs a host with Unix file permissions, such as macOS or Linux. The UI and bridge must share one service account and storage directory. Creating credentials requires a local OpenSSL or LibreSSL executable.
+
+Use the private package on an isolated test host first. [Installation instructions](docs/INSTALL.md#install-the-private-preview) cover packaging, the Homebridge plugin directory, permissions and rollback.
+
+Sign in to Homebridge UI on the server itself or over trusted HTTPS. In **Plugins**, choose **Plugin Actions → Plugin Config** on the TeltoCharge card. Select **Start setup**. If you already created a charger profile, the editor opens **Checks** and preserves that profile. Keep the existing child bridge and its pairing.
 
 ### 2 · Choose the network and station
 
@@ -46,10 +54,11 @@ Select a stable **Bridge IPv4 address** on the same subnet as the charger. Prefe
 
 In **Security**, check the address and identity. Confirm your backup and that the car is unplugged. **Create credentials** writes the private files immediately. The review screen saves the separate platform settings.
 
-- Save the **40-character hexadecimal password** in a password manager before closing the editor. It clears after five minutes. Homebridge retains a hash of the decoded bytes.
+- Store the **40-character hexadecimal password** in a password manager now. It disappears when you save, close the editor or hide it permanently, and clears after five minutes. Homebridge retains a hash of the decoded bytes.
 - Choose **Download PEM**. Transfer only the public root certificate to Files on the phone. If the download is blocked, save the complete public PEM text as a plain-text file with the `.pem` extension. Keep the server key on the bridge.
-- Choose **Stage inspect settings**, then **Save to Homebridge** inside the editor. Use one window and wait for **Homebridge settings verified**. The outer Save button stays disabled. Close the editor, then set up a dedicated TeltoCharge child in the plugin’s **Bridge Settings**. Save those bridge settings and restart the parent once for initial discovery. This briefly interrupts other bridges. Later restarts can target just this child.
-- Reopen **Checks** and confirm the child and secure listener are running. If they are not, resolve the message before changing OCPP.
+- Choose **Stage inspect settings**. On the review screen, tick **I saved the one-time password** if shown, then choose **Save to Homebridge**. Use one window and wait for **Homebridge settings verified**. The outer Save button stays disabled. Close the editor.
+- For a new child, choose **Plugin Actions → Set Up Child Bridge**. Turn on **Use Child Bridge** for TeltoCharge. Keep Apple Home (HAP) enabled. Save and restart the parent once for discovery. This briefly interrupts other bridges. For an existing dedicated child, use **Restart Child Bridge**.
+- Reopen **Plugin Config → Checks**. Confirm **Dedicated child bridge** shows **Configured** and **Secure listener** shows **Listening** before changing OCPP.
 
 <img src="docs/images/setup-save.png" width="660" alt="Reviewing an inspection profile before saving it to Homebridge">
 
@@ -85,18 +94,20 @@ Tap **Save & Connect** once and allow the status to refresh. If the app briefly 
 
 ### 6 · Choose access and optional card-free charging
 
-In **Access**, choose whether to allow paired Home users and automations to request Start and Stop. Card-free charging is a separate opt-in. Anyone with physical access to the cable may be able to charge, including after a power interruption. With the car unplugged, review the choices and select **Apply and stage settings**, then **Save to Homebridge**. Wait for confirmation and close the editor. Restart only the child. Reopen **Checks** and verify the connection again.
+In **Access**, allow paired Apple Home users and automations to request Start and Stop if you want Home control. Card-free charging requires Home control and a separate opt-in. Anyone with physical access to the cable may then be able to charge, including after a power interruption.
+
+Confirm the car is unplugged and approve applying your choices. Select **Apply and stage settings**, then **Save to Homebridge**. If the charger report is too old, wait in **Checks** for a fresh **Available** report before returning to **Access**. After **Homebridge settings verified**, close the editor and select **Restart Child Bridge**. Reopen **Checks** and verify the connection again.
 
 **Security Level 2** protects the network connection. **Default ID mode 2** is a separate, persistent wallbox setting. Saving bridge permissions does not change the wallbox mode.
 
 1. For card-free operation, open **Access** again and read the current mode. Record it. If it is already the intended value, leave it alone.
-2. The supervised EVC121 pilot used **Default ID (2)**. From mode 0, first select **No authorization (1)**. From mode 1 select **Default ID (2)**. Review and authorize each step separately, only with a verified, unplugged **Available** connector.
+2. The supervised EVC121 pilot used **Default ID (2)**. From mode 0, first select **Set No authorization (1)**. From mode 1 select **Set Default ID (2)**. Review and authorize each step separately, only with a verified, unplugged **Available** connector.
 3. Wait for readback in **Checks → Access**. Reconnect the child for a new verified boot before a second change. An unclaimed request expires after five minutes or when the bridge restarts. Cancel it in Access, confirm the current mode and request a new change only if needed. A required reboot or uncertain result blocks further automatic authorization until [recovery](docs/INSTALL.md#recover-a-mode-change).
 4. To reverse a change, return to the original value one step at a time. Verify the result before removing access. Turning off the plugin alone leaves the device setting in place.
 
 ### 7 · Pair and test in Apple Home
 
-Open the dedicated child bridge’s pairing view in Homebridge. In Apple Home tap **+ → Add Accessory**, scan the child QR and choose a room. Keep the code private. Skip this for an already paired child.
+Open **Plugin Actions → Child Bridge Config** in Homebridge to see the dedicated child’s pairing QR code. In Apple Home tap **+ → Add Accessory**, scan the child QR and choose a room. Keep the code private. Skip this for an already paired child.
 
 When immediate charging is acceptable, plug the vehicle in and watch the car app. A card-free session may open automatically. If no session is open and the plugin reports Start available, tap On once. Check the actual power draw in the car. Tap Off once and confirm that power stops. A failed or delayed tap may still complete. Check the car before trying again.
 
@@ -129,11 +140,11 @@ After a reconnect or child restart, the plugin only recovers a previously issued
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
 | EVC121 firmware 1.16.6 · preview.8 | The driver verified power, Stop and restart from paired Home using Default ID. | Cable already attached and car timer disabled. Mode 1 showed car-initiated charging but refused remote Start and gave no usable session ID in that trial. |
-| Homebridge 2.5.1 · preview.16 | Isolated server startup, outlet cache, simulated TLS station, offline installation, approvals and recovery. | Apple Home pairing and a live upgrade of this build remain untested. |
-| Homebridge 1.11.4 · preview.16 lab | Standard Homebridge libraries on Node 22 and 24, including the HomeKit write path and simulated OCPP. | No physical pairing or wallbox. See the [host dependency notice](SECURITY.md#host-versions). |
-| Homebridge UI 5.30.2 · preview.16 | Signed in and completed all seven steps through local HTTP, WebSockets and the plugin worker, including certificate creation, two saves and reopening. | Isolated Homebridge UI controllers with a sample account, network interface and station reports. No live service restart. |
-| HOOBS 5.1.8 · preview.16 lab | Extracted server code and Mac client settings components, simulated form save and reopen, terminal guide, demo commands and cache restore. | Unsupported host versions. [Wait before saving](docs/HOOBS.md) and check the saved form. No signed-in hub, network publication, native Matter or live charging test. |
-| HOOBS 5.1.17 test channel · preview.16 lab | The extracted editor, installer, form, demo and backup tools ran in the lab on Node 22 and 24. Read the [restore precautions](docs/HOOBS.md#protect-backups-and-restores). | The lab used a local package and a simulated hub. No managed hub or charger test. |
+| Homebridge 2.5.1 · preview.17 | A test HomeKit controller paired with a temporary child over loopback. Tests covered a saved demo, an idle upgrade, Start, Stop, session recovery, restart and rollback with a simulated TLS station. | The test disabled discovery. Apple Home pairing and a live upgrade of this build remain untested. |
+| Homebridge 1.11.4 · preview.17 lab | Standard Homebridge libraries on Node 22 and 24, including the HomeKit write path and simulated OCPP. | No physical pairing or wallbox. See the [host dependency notice](SECURITY.md#host-versions). |
+| Homebridge UI 5.30.2 · preview.17 | Signed in and completed all seven steps through local HTTP, WebSockets and the plugin worker, including certificate creation, two saves and reopening. | Isolated Homebridge UI controllers with a sample account, network interface and station reports. No live service restart. |
+| HOOBS 5.1.8 · preview.17 lab | Extracted server code and Mac client settings components, simulated form save and reopen, terminal guide, demo commands and cache restore. | Unsupported host versions. [Wait before saving](docs/HOOBS.md) and check the saved form. No signed-in hub, network publication, native Matter or live charging test. |
+| HOOBS 5.1.17 test channel · preview.17 lab | The extracted editor, installer, form, demo and backup tools ran in the lab on Node 22 and 24. Read the [restore precautions](docs/HOOBS.md#protect-backups-and-restores). | The lab used a local package and a simulated hub. No managed hub or charger test. |
 
 A fresh plug-in, scheduled wake, actual backend outage, recovery on the wallbox and physical power loss remain unverified on this build. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
 
