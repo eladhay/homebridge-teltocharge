@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.0-preview.21 · Private preview
+
+- Waits up to 12 seconds for a distinct connector report when a card-free request follows Available and Preparing with the same timestamp. The bridge sends no automatic Start.
+- Keeps the same Home outlet across pre-control identity corrections. Only the corrected serial can identify the charger. Existing profiles keep their outlet identity.
+- Clarifies the optional waiting control, withdrawal of access on profiles with local tags and the limits of the charging tests.
+
 ## 0.1.0-preview.20 · Private preview
 
 - Distinguishes the mode before the first guided change from the charger’s earlier settings. Homebridge and HOOBS show the current reading separately. Use your own record when choosing a rollback target.

@@ -24,7 +24,7 @@ npm run check
 npm pack --offline --ignore-scripts
 ```
 
-The result is `homebridge-teltocharge-0.1.0-preview.20.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
+The result is `homebridge-teltocharge-0.1.0-preview.21.tgz`. Keep it private. The two runtime dependencies are bundled. No public npm listing or install hook is needed.
 
 ### Check the package on an isolated host
 
@@ -32,7 +32,7 @@ The following creates a disposable plugin directory. Run it on a development hos
 
 ```sh
 lab="$(mktemp -d)"
-npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.20.tgz
+npm install --prefix "$lab" --offline --ignore-scripts --no-save --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.21.tgz
 ```
 
 To try a virtual accessory, give the lab its own Homebridge storage, unique bridge username, pairing code and free port. Add this **platform entry** to the lab config. Never reuse a real bridge’s identity.
@@ -52,7 +52,7 @@ A CLI lab can start with `homebridge -U "$lab/storage" -P "$lab/node_modules" --
 Only when the desired Homebridge installation discovers plugins under the directory printed by `npm root -g`, use that installation's npm and authorized plugin-management account. From the directory containing the tarball, run the following.
 
 ```sh
-npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.20.tgz
+npm install --global --offline --ignore-scripts --no-audit --no-fund ./homebridge-teltocharge-0.1.0-preview.21.tgz
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -90,7 +90,7 @@ For a custom plugin path use its supported local package manager and the same ta
 
 Use one editor at a time. Homebridge replaces the entire platform block, including child metadata. The wizard checks for changes before saving and checks the saved result. Homebridge cannot lock out other editors between these operations. Wait for **Homebridge settings verified**, then close the editor and follow the restart instructions. A save never issues a restart on its own.
 
-If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Config. Inspect the child settings before retrying. When a private change succeeded but the platform save was cancelled, the profile remains on disk. Review **Checks**, stage the matching settings again and save. Reactivating a manual profile requires reviewing the existing access. To start again in inspection, withdraw the manual permissions in Access after reviewing any persistent device changes. Leave an existing paired child in place.
+If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Config. Inspect the child settings before retrying. When a private change succeeded but the platform save was cancelled, the profile remains on disk. Review **Checks**, stage the matching settings again and save. Reactivating a manual profile requires reviewing the existing access. To return to inspection, review any persistent device changes and withdraw manual permissions in **Access**. If the profile has local tags, ask the administrator to use the original tag-management method first. The wizard cannot remove those tags or switch that profile to inspection. Leave an existing paired child in place.
 
 ## Diagnose a connection
 
@@ -105,7 +105,7 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 | URL invalid or disconnected | Check the base URL, final slash, explicit port and separate case-sensitive charger identity. Allow the app to refresh before retrying. Ensure the charger can reach the selected IP. |
 | TLS failure | Check Level 2, the selected public root, server IP covered by the certificate, expiry and device time. The public root belongs in Teltonika’s certificate list. The wizard never asks you to trust it system-wide on the phone. |
 | Password too short or sign-in failed | Enter all 40 hex characters without spaces. This is the OCPP password, separate from your Wi-Fi login. Replace credentials if lost. |
-| Identity rejected | Check Device Info for the model and serial. A new wizard profile in inspection can use **Bridge → Correct identity or serial number** before control has been enabled. Recheck the child after a restart. |
+| Identity rejected | Check Device Info for the model and serial. A new wizard profile in inspection can use **Bridge → Correct identity or serial number** before control has been enabled. Restart the child and recheck the original outlet. The bridge requires the corrected serial. Avoid resetting the Home pairing. |
 | Requires authorisation or NFC prompt | Inspect intentionally denies authorization. Check the private permissions, current device mode and the readback in Access. Keep the original method available until card-free operation has been tested. |
 | Home shows No Response | Check the vehicle before tapping again. The plugin refuses ambiguous commands. Unsupported Start can briefly show an error while readings remain fresh. Use Checks to distinguish rejection from disconnection. |
 | On but no power | Check the car's timer, battery target and charger status. A suspended session can remain On. The plugin cannot compel a car to draw power. |
@@ -146,7 +146,7 @@ If recovery succeeds, **Checks** reports Stop available. Only a new authenticate
 
 The bridge may repeat its read-only status and meter queries twice within the recovery window. A matching transaction retry can receive the original reply after a lost response. Repeating a reply cannot establish authority to stop the session. Conflicting status, including a late Finishing report, requires new evidence.
 
-A confirmed Stop suppresses a new unsolicited session on the same cable. The guard survives a bridge restart. A fresh Available followed by a later Preparing can establish a new plug-in, including when Stop and Available share a timestamp. If Available and Preparing have the same timestamp, wait for a later report. Verify physical plug-in behavior and the car’s timer before relying on overnight charging.
+A confirmed Stop suppresses a new unsolicited session on the same cable. The guard survives a bridge restart. A fresh Available followed by a later Preparing can establish a new plug-in, including when Stop and Available share a timestamp. If Available and Preparing share a timestamp, the bridge can hold the charger’s request for up to 12 seconds while it asks for a newer Preparing report. Another identical timestamp or an acknowledgement alone cannot release the request. If confirmation never arrives, check the car and connector state before taking further action. Verify physical plug-in behavior and the car’s timer before relying on overnight charging.
 
 ## Recover a mode change
 
@@ -163,14 +163,14 @@ The firmware key is `PlugAndChargeNoAuth`. Mode 0 uses authorization. Mode 1 all
 - A `RebootRequired` or ambiguous write remains blocked even if the stored value already looks correct. Verify the result using the manufacturer’s procedure. If a physical reboot is required, follow the manufacturer's instructions while unplugged. The wizard sends no reset. Once you can confirm the actual charger reboot and observed mode, return to Access and select **Confirm reboot and mode**. Reconnect the child within five minutes for a fresh matching read. The bridge cannot independently prove the physical reboot.
 - Use the reverse path to restore the previously recorded value. From 2 return to 1, verify, reconnect and return to 0 if that was the original setting. Stop at the original value. If a read fails, the key is read-only or the observed state differs, use the authorized vendor management method. Do not assume that disabling OCPP restores the prior setting.
 
-The wizard never opens the cable to all users by default. Outside of card-free mode, an empty local tag list requires a matching explicit paired Start. An approved tag can also authorize a local session. Native card-free operation requires an empty local list and may accept a station-originated session without a Home tap or tag match. Anyone reaching the cable may charge. Enabling the optional waiting control allows one explicit request after 12 seconds of observing SuspendedEVSE, provided the plugin has no contrary session evidence. Neither option schedules a Start.
+The wizard never opens the cable to all users by default. Outside of card-free mode, an empty local tag list requires a matching explicit paired Start. An approved tag can also authorize a local session. Native card-free operation requires an empty local list and may accept a station-originated session without a Home tap or tag match. Anyone reaching the cable may charge. With the optional waiting control enabled, a fresh SuspendedEVSE report can permit one explicit Start once 12 seconds have elapsed since the verified OCPP boot, provided there is no contrary session evidence. Neither option schedules a Start.
 
 ## Credentials and private storage
 
 The wizard creates a dedicated public root and a 365-day server certificate with the chosen IP in its subject alternative name. It generates a 20-byte random password. The station receives its 40-character hex representation. The bridge compares the SHA-256 digest of the **decoded bytes**. Never store the original password in ordinary plugin settings.
 
 - The Homebridge account owns the storage root. It must not be writable by group or other users. Its `teltocharge` directory uses `0700` and regular private files use `0600`. Avoid symlinks and shared files.
-- `connection.json` binds the station, digest, network, mode and permissions. Certificate sets use `key.pem`, `cert.pem`, `root.pem` or numbered variants after replacement. Session state, diagnostics and one-use consent records live in the same private directory.
+- `connection.json` binds the station, digest, network, mode and permissions. New profiles also contain a random private outlet identifier. Older wizard profiles use their first serial for the outlet, so a typo correction may retain that earlier value privately as the outlet identifier. Station checks always use the current serial. Certificate sets use `key.pem`, `cert.pem`, `root.pem` or numbered variants after replacement. Session state, diagnostics and one-use consent records live in the same private directory.
 - **Security → Replace or renew credentials** creates a new root and password. Store both, restart the child, import the new public root, update the password on the phone and confirm Checks. Retain the previous password and root until the new set works. **Restore previous set** reselects the last saved credentials. Restart the child and select the prior root and password in the app. The plugin cannot show an old password.
 - If the network address must change permanently, plan a new certificate and matching profile with the host administrator. Changing the address in ordinary Homebridge settings alone will not move the listener. Preserve the old private directory and original settings until the replacement works.
 

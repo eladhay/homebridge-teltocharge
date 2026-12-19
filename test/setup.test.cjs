@@ -206,6 +206,9 @@ test('Only a new inspection can correct a mistyped case-sensitive identity or se
   const {api}=f
   const initial=f.start()
   const edit={...approved(initial.state),identity:'New-Identity',serial:'Corrected-Serial'}
+  const outletKey=f.binding().outletKey
+  assert.match(outletKey,/^[a-f0-9]{24}$/)
+  assert.equal(JSON.stringify(initial.state).includes(outletKey),false)
   assert.equal(initial.state.canCorrect,true)
   denied('CONFIRM',()=>api.correct({...edit,confirm:false}))
   denied('IDENTITY',()=>api.correct({...edit,serial:'not valid'}))
@@ -216,6 +219,8 @@ test('Only a new inspection can correct a mistyped case-sensitive identity or se
     fs.unlinkSync(f.file(name))
   }
   const fixed=api.correct(edit)
+  assert.equal(f.binding().outletKey,outletKey)
+  assert.equal(JSON.stringify(f.binding()).includes(inputs.serial),false)
   assert.equal(fixed.identity,edit.identity)
   assert.equal(f.binding().serial,edit.serial)
   assert.equal(fixed.rootFingerprint,initial.state.rootFingerprint)

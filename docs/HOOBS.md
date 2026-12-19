@@ -80,7 +80,7 @@ Run `node tools/hoobs-setup.cjs` from the installed plugin directory and choose 
 
 4. Run `status`. Wait for **Listener ready yes**. Missing reports usually mean the service account, storage directory, address, port or mode differs. Leave the car unplugged.
 5. Run `phone`. Save the complete public certificate including the BEGIN and END lines as a plain-text `.pem` file. Transfer only this public file to the phone. In **Teltonika → Connectivity → OCPP**, import it under **Certificate Management → +**. Enter the displayed base URL with its trailing slash and the separate charger identity. Enable security **Level 2**, choose that root and enter the saved hex password. Tap **Save & Connect**.
-6. Run `status` again. Look for authenticated OCPP, a verified model and serial, and **Available**. A new inspection can use `correct` for a typo.
+6. Run `status` again. Look for authenticated OCPP, a verified model and serial, and **Available**. A new inspection can use `correct` for a typo. Restart the dedicated bridge and recheck the same outlet. The charger must match the corrected serial.
 
 ## Enable control or recover
 
@@ -92,7 +92,7 @@ Run `node tools/hoobs-setup.cjs` from the installed plugin directory and choose 
 - **If recovery requires a reboot**, keep the car unplugged and follow the [recovery steps](INSTALL.md#recover-a-mode-change). Use `ack` only after independently confirming the physical reboot and resulting mode. Reconnect the dedicated bridge **within five minutes of that confirmation** so the charger can report its mode on a new connection. If necessary, restart only that bridge. Run `status` again. Look for the expected mode, **Verified yes** and **Reboot required no**. If any check fails, keep the car unplugged and have the administrator review the wallbox and connection.
 - Grants and wallbox changes need fresh bridge and connector reports within 15 seconds. A stale report requires waiting for the next charger update and repeating the review. Read-only offline authorization settings cannot establish what happens during a real outage.
 - The first guided change records the mode reported at that time. Earlier settings may differ after a migration. Use your own record from before setup to select a [rollback target](INSTALL.md#recover-a-mode-change).
-- Restore any persistent mode changes and verify the original value before using `inspect` to withdraw control. Restore the original OCPP settings in the charger app before selecting `off` in HOOBS. Closing the guide or stopping the bridge cannot stop a real charge or undo a wallbox setting.
+- Restore any persistent mode changes and verify the original value before using `inspect` to withdraw control. If the profile includes local tags, have the administrator use the original tag-management method first. The guide blocks `inspect` while local tags remain. Restore the original OCPP settings in the charger app before selecting `off` in HOOBS. Closing the guide or stopping the bridge cannot stop a real charge or undo a wallbox setting.
 - Use `rotate` before certificate expiration or for a lost password. Save the new password, restart the bridge, import the new root and recheck the connection. `rollback` restores only the previous credentials and requires that earlier password. Neither action resets permissions or the charger. Private files remain under `teltocharge/` in the bridge storage. Do not move keys into the client or remove guard files.
 
 ## Protect backups and restores

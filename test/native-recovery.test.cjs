@@ -359,3 +359,87 @@ test('An insertion request arriving before Preparing waits for independent conne
     assert.deepEqual(f.actions(),['GetConfiguration'])
   }
 })
+
+// A station can round both cable reports to one second. Its request can
+// arrive on either side of the first Preparing. Only a later report can
+// disambiguate that insertion, including when the car was stopped earlier.
+function tiedInsertion(t,{postStop=false,staleMode=false,binding={}}={}) {
+  const f=fixture(t,binding)
+  const report=(status,stamp=f.station.iso())=>f.call('StatusNotification',
+    {connectorId:1,status,errorCode:'NoError',timestamp:stamp})
+  f.tick();f.answer(read('2'))
+  if(postStop) {
+    report('Preparing');f.start('first')
+    const first=f.result('first')[2]
+    assert.equal(first.idTagInfo.status,'Accepted')
+    f.tick()
+    f.call('StopTransaction',{transactionId:first.transactionId,meterStop:11,timestamp:f.station.iso()})
+    report('Finishing')
+  }
+  f.tick(staleMode?31000:1000)
+  const at=f.station.iso()
+  report('Available')
+  f.tick(125)
+  report('Preparing',at)
+  assert.equal(f.station.needsStatusRefresh,true)
+  assert.equal(f.station.read().canStart,false)
+  const request=[2,'tied','StartTransaction',{connectorId:1,idTag:'LOCAL',meterStart:12,timestamp:at}]
+  return {...f,at,report,request}
+}
+
+test('A request received after tied cable reports waits for a later Preparing on the same insertion',t=>{
+  for(const scenario of ['fresh','post-stop','mode-first','status-first']) {
+    const f=tiedInsertion(t,{postStop:scenario!=='fresh',staleMode:scenario.endsWith('-first')})
+    f.auth(); f.route(f.request); f.route(f.request)
+    if(scenario==='mode-first') f.answer(read('2'))
+    assert.equal(f.result('auth'),undefined)
+    assert.equal(f.result('tied'),undefined)
+    assert.equal(f.native.waitingForCable,true)
+    f.tick(200); f.report('Preparing',f.at)
+    assert.equal(f.result('tied'),undefined)
+    assert.equal(f.station.read().canStop,false)
+    f.tick(); f.report('Preparing')
+    if(scenario==='status-first') {
+      assert.equal(f.result('tied'),undefined)
+      assert.equal(f.station.transaction,null)
+      f.answer(read('2'))
+    }
+    assert.equal(f.native.waitingForCable,false)
+    assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+    const receipt=f.result('tied')
+    assert.equal(receipt[2].idTagInfo.status,'Accepted')
+    assert.equal(f.frames.filter(row=>row[1]==='tied').length,1)
+    assert.equal(f.station.read().canStop,true)
+    f.route(f.request)
+    assert.deepEqual(f.frames.at(-1),receipt)
+    assert.deepEqual(f.actions(),Array(scenario.endsWith('-first')?2:1).fill('GetConfiguration'))
+  }
+})
+
+test('Tied cable reports cannot turn a stale mode or a contrary status into permission',t=>{
+  for(const end of ['expired','denied','unplug','stop','fault','disconnect','other-boot','revoked','missing-time','older','wrong-state']) {
+    let allowed=true
+    const f=tiedInsertion(t,{postStop:true,staleMode:end==='denied',binding:{bindingCurrent:()=>allowed}})
+    if(end==='older') f.request[3].timestamp=new Date(Date.parse(f.at)-1).toISOString()
+    f.route(f.request)
+    assert.equal(f.result('tied'),undefined)
+    assert.equal(f.native.waitingForCable,true)
+    if(end==='expired') f.tick(12000)
+    if(end==='denied') f.answer(read('0'))
+    if(end==='unplug') f.report('Available')
+    if(end==='stop') f.call('StopTransaction',{transactionId:1,meterStop:12,timestamp:f.station.iso()})
+    if(end==='fault') f.status('Faulted',0)
+    if(end==='disconnect') {f.down();f.connect()}
+    if(end==='other-boot') f.call('BootNotification',boot)
+    if(end==='revoked') allowed=false
+    f.tick()
+    if(end==='missing-time') f.status('Preparing')
+    if(end==='wrong-state') f.report('Charging')
+    f.report('Preparing')
+    if(f.native.busy) f.answer(read('2'))
+    assert.equal(f.station.transaction,null,end)
+    assert.equal(f.native.waitingForCable,false,end)
+    assert.notEqual(f.result('tied')?.[2]?.idTagInfo?.status,'Accepted',end)
+    assert.ok(f.actions().every(a=>a==='GetConfiguration'),end)
+  }
+})

@@ -69,7 +69,9 @@ module.exports=function register(api) {
       const name=demo ? 'EV Charger Demo' : (config.name??'EV Charger')
       if (typeof name!=='string' || !name.trim() || name.length>48 || /[\x00-\x1f\x7f]/.test(name))
         throw Error('Invalid name')
-      const key=demo?'simulator':'charger/'+binding.serial
+      // The outlet follows the profile through pre-control typo corrections.
+      // Older profiles keep the serial-based UUID they already use in Home.
+      const key=demo?'simulator':'charger/'+(binding.outletKey??binding.serial)
       const uid=uuid.generate(ID+'/'+key)
       const cached=this.cached.find(a=>a.UUID===uid)
       const a=this.device=cached || new api.platformAccessory(name,uid)

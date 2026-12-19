@@ -11,6 +11,65 @@ const {join,resolve}=require('node:path')
 const {pathToFileURL}=require('node:url')
 const net=require('node:net')
 
+test('Correcting inspection details keeps one outlet and verifies only the corrected station',async t=>{
+  const {runtime}=require('./host.cjs')
+  const root=resolve(process.env.TELTO_PACKAGE || join(__dirname,'..'))
+  const {createSetup}=require(join(root,'lib/setup'))
+  const {issueCertificate}=require(join(root,'lib/certificates'))
+  const address='127.0.0.1'
+  for(const older of [false,true]) {
+    const storage=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'telto-correction-')))
+    t.after(()=>fs.rmSync(storage,{recursive:true,force:true}))
+    const probe=net.createServer().listen(0,address)
+    await once(probe,'listening')
+    const port=probe.address().port
+    await new Promise(resolve=>probe.close(resolve))
+    const setup=createSetup(storage)
+    const confirm=()=>({confirm:true,revision:setup.state().revision})
+    const dir=join(storage,'teltocharge')
+    fs.mkdirSync(dir,{mode:0o700})
+    const save=(name,body)=>fs.writeFileSync(join(dir,name),body,{mode:0o600})
+    const tls=issueCertificate(address,storage)
+    for(const field of ['key','cert','root']) save(field+'.pem',tls[field])
+    const passwordHash=createHash('sha256').update(randomBytes(20)).digest('hex')
+    const initial={setupVersion:1,identity:'LAB',serial:'MISTYPED',mode:'inspect',bindAddress:address,port,passwordHash}
+    if(!older) initial.outletKey=randomBytes(12).toString('hex')
+    save('connection.json',JSON.stringify(initial))
+    const profile=()=>JSON.parse(fs.readFileSync(join(dir,'connection.json'),'utf8'))
+    let cache,uuid
+    async function restart(mode,serial) {
+      const host=await runtime(root)
+      try {
+        host.api.user={storagePath:()=>storage}
+        const restored=cache?[host.api.platformAccessory.deserialize(JSON.parse(cache))]:[]
+        const platform=host.launch({mode,bindAddress:address,port},restored)
+        await platform.connection.ready
+        assert.equal(host.accessories.length,cache?0:1)
+        uuid??=platform.device.UUID
+        assert.equal(platform.device.UUID,uuid)
+        if(older) assert.equal(uuid,host.api.hap.uuid.generate('homebridge-teltocharge/charger/MISTYPED'))
+        const station=platform.connection.station
+        station.attach(()=>{})
+        const boot=name=>station.receive([2,'boot-'+name,'BootNotification',{chargePointVendor:'Teltonika',
+          chargePointModel:'EVC121',chargePointSerialNumber:name}])[2].status
+        if(serial!=='MISTYPED') assert.equal(boot('MISTYPED'),'Rejected')
+        assert.equal(boot(serial),'Accepted')
+        cache=JSON.stringify(host.api.platformAccessory.serialize(platform.device))
+        for(const value of ['MISTYPED','FIXED',profile().outletKey].filter(Boolean))
+          assert.equal(cache.includes(value),false)
+      } finally {host.close()}
+    }
+    await restart('inspect','MISTYPED')
+    setup.correct({...confirm(),identity:'LAB',serial:'FIXED'})
+    await restart('inspect','FIXED')
+    setup.correct({...confirm(),identity:'LAB-2',serial:'FIXED-2'})
+    setup.configure({...confirm(),mode:'manual'})
+    await restart('manual','FIXED-2')
+    if(!older) assert.equal(JSON.stringify(profile()).includes('MISTYPED'),false)
+    assert.equal(setup.state().canCorrect,false)
+  }
+})
+
 test('A saved demo retires only after the real listener starts and never replaces a cached station',async t=>{
   const host=process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge'
   const root=resolve(process.env.TELTO_PACKAGE || join(__dirname,'..'))
