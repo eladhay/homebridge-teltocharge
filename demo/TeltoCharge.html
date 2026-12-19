@@ -517,7 +517,8 @@ class Station {
       const cached=previous.reply[2]
       // Deduplication must never outlive a grant or a cable session.
       if (cached?.idTagInfo?.status==='Accepted') {
-        if (action==='Authorize' && (previous.epoch!==this.grantEpoch || !this.allowed(payload.idTag)))
+        if (action==='Authorize' && (previous.epoch!==this.grantEpoch ||
+            !(this.allowed(payload.idTag) || this.canAuthorizeIdle(payload.idTag,heldAt))))
           return [3,id,{idTagInfo:info(false)}]
         if (action==='StartTransaction' && !this.liveReceipt(cached) &&
             !(cached.transactionId===this.issued?.id && this.matchesReceipt(payload)))
@@ -580,6 +581,25 @@ class Station {
     return short(tag,20) || (this.nativePlug && tag==='')
   }
 
+  // Some stations wait for Authorize.conf before reporting Preparing.
+  // Only the native mode verifier supplies the early-call time. A positive
+  // answer never clears a Stop, grants Home Start or creates a transaction.
+  canAuthorizeIdle(tag,heldAt) {
+    if (!Number.isFinite(heldAt) || !this.nativePlug || !this.defaultIdCurrent?.() ||
+        !short(tag,20) || !tag.trim() || !this.bindingCurrent() || this.stationFault ||
+        this.pending || this.late || this.blocked || this.changingMode || this.transaction ||
+        this.issued || this.hold || this.meterReference || this.recoveryFailed ||
+        this.read().status!=='Available') return false
+    const row=this.last,now=this.now()
+    if (!row.timestamped || row.timestamp>now || now-row.timestamp>15000 ||
+        this.clock()-row.at>15000 || heldAt<row.received || heldAt<this.bootWall ||
+        now<heldAt || now-heldAt>=INSERTION_WAIT_MS) return false
+    if (this.plugStoppedAt!==null && (this.unpluggedAt==null ||
+        this.unpluggedAt<this.plugStoppedAt || row.timestamp<this.unpluggedAt ||
+        row.timestamp<=this.plugStoppedAt)) return false
+    return !this.homeTags.has(this.recovery?.homeTagKey?.(tag) ?? tag)
+  }
+
   allowed(tag) {
     const state=this.read()
     if (!this.verified || !this.manual || !this.bindingCurrent() || this.stationFault || this.transaction || this.issued ||
@@ -608,8 +628,8 @@ class Station {
         if (this.pending?.type==='start')
           this.pending.auth=!this.validTag(p.idTag)?'invalid':this.pending.tag===p.idTag?'matched':'other'
         check(this.validTag(p.idTag))
-        return {idTagInfo:info(this.allowed(p.idTag) &&
-          (heldAt===undefined || (this.nativePlug && this.heldInsertion(heldAt))))}
+        return {idTagInfo:info(this.canAuthorizeIdle(p.idTag,heldAt) || (this.allowed(p.idTag) &&
+          (heldAt===undefined || (this.nativePlug && this.heldInsertion(heldAt)))))}
       case 'StartTransaction': return this.start(p,heldAt)
       case 'StopTransaction': return this.stop(p)
       case 'MeterValues': return this.meter(p)

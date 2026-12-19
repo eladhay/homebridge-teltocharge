@@ -333,13 +333,14 @@ test('A cached authorization cannot bypass a new configuration read after expiry
   assert.equal(f.station.nativePlug,false)
 })
 
-test('An insertion request arriving before Preparing waits for independent connector evidence',t=>{
-  for(const outcome of ['ready','timeout','new-idle','stop','fault']) {
+test('Transactions wait for independent connector evidence even after Default ID authorization',t=>{
+  for(const mode of ['1','2']) for(const outcome of ['ready','timeout','new-idle','stop','fault']) {
     const f=fixture(t)
     const report=status=>f.call('StatusNotification',{status,connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
-    report('Available');f.tick();f.answer(read('2'))
+    report('Available');f.tick();f.answer(read(mode))
     f.auth();f.start()
-    assert.equal(f.result('auth'),undefined)
+    if(mode==='1') assert.equal(f.result('auth'),undefined)
+    else assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
     assert.equal(f.result('tx'),undefined)
     assert.equal(f.native.waitingForCable,true)
     if(outcome==='timeout') f.tick(12001)
@@ -352,7 +353,7 @@ test('An insertion request arriving before Preparing waits for independent conne
       assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
       assert.equal(f.result('tx')[2].idTagInfo.status,'Accepted')
     } else {
-      assert.equal(f.result('auth')[0],4)
+      if(mode==='1')assert.equal(f.result('auth')[0],4)
       assert.equal(f.result('tx')[0],4)
       assert.equal(f.station.transaction,null)
     }
@@ -449,13 +450,14 @@ test('Card-free diagnostics distinguish a held authorization from a held transac
     const f=fixture(t)
     const report=status=>f.call('StatusNotification',{status,connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
     f.tick()
-    f.answer(read('2'))
+    const mode=kind==='Authorize'?'1':'2'
+    f.answer(read(mode))
     f.tick(31000)
     report('Available')
     const id='SENSITIVE_CALL',tag='SENSITIVE_TAG'
     if(kind==='Authorize')f.auth(id,tag)
     else f.start(id,tag)
-    f.answer(read('2'))
+    f.answer(read(mode))
     assert.equal(f.result(id),undefined)
     assert.ok(f.logs.includes('Card-free '+kind+' held for connector evidence.'))
     if(end==='expired')f.tick(12000)
@@ -464,5 +466,71 @@ test('Card-free diagnostics distinguish a held authorization from a held transac
     assert.ok(f.logs.includes('Card-free '+kind+' '+end+'.'))
     assert.equal(f.result(id)[0],end==='released'?3:4)
     assert.ok(!f.logs.join('').includes('SENSITIVE'))
+  }
+})
+
+test('Default ID can ask for authorization before the station sends Preparing',t=>{
+  for (const refresh of [false,true]) for (const stopped of [false,true]) {
+    const f=fixture(t)
+    const report=status=>f.call('StatusNotification',{status,connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
+    f.tick();f.answer(read('2'))
+    if(stopped) {
+      report('Preparing');f.start('old')
+      f.tick()
+      f.call('StopTransaction',{transactionId:f.result('old')[2].transactionId,meterStop:11,timestamp:f.station.iso()})
+      report('Finishing')
+    }
+    f.tick(1000)
+    report('Available')
+    if(refresh) {f.tick(31000);report('Available')}
+    const latch=f.station.plugStoppedAt
+    const payload={idTag:'TEST-DEFAULT'}
+    f.call('Authorize',payload,'early')
+    if(refresh) {
+      assert.equal(f.result('early'),undefined)
+      f.answer(read('2'))
+    }
+    assert.equal(f.result('early')?.[2]?.idTagInfo?.status,'Accepted')
+    assert.equal(f.native.waitingForCable,false)
+    assert.equal(f.station.transaction,null)
+    assert.equal(f.station.read().canStart,false)
+    assert.equal(f.station.read().canStop,false)
+    assert.equal(f.station.read().on,false)
+    assert.equal(f.station.plugStoppedAt,latch)
+    f.call('Authorize',payload,'early')
+    assert.equal(f.frames.at(-1)[2].idTagInfo.status,'Accepted')
+    f.tick();report('Preparing');f.start('real',payload.idTag)
+    assert.equal(f.result('real')[2].idTagInfo.status,'Accepted')
+    assert.equal(f.station.read().canStop,true)
+    assert.ok(f.actions().every(name=>name==='GetConfiguration'))
+    assert.ok(!f.logs.join('').includes(payload.idTag))
+  }
+})
+
+test('Early Default ID permission needs current idle evidence and cannot start a transaction',t=>{
+  for (const problem of ['stale','time','revoked','mode','latch','home','unverified','fault','unbound','no-time','hold','direct','missing-tag','inactive','prior-meter']) {
+    let current=true
+    const f=fixture(t,{bindingCurrent:()=>current,allowDefaultId:problem!=='unbound'})
+    f.tick();f.answer(read(problem==='mode'?'1':'2'))
+    f.tick()
+    if(problem==='no-time')f.status('Available')
+    else f.call('StatusNotification',{status:'Available',connectorId:1,errorCode:'NoError',
+      timestamp:new Date(f.station.now()+(problem==='time'?2000:0)).toISOString()})
+    if(problem==='stale')f.tick(16000)
+    if(problem==='revoked')current=false
+    if(problem==='home')f.station.homeTags.set('LOCAL',true)
+    if(problem==='latch')f.station.plugStoppedAt=f.station.now()-2000
+    if(problem==='hold')f.station.hold=true
+    if(problem==='prior-meter')f.station.meterReference=true
+    if(problem==='fault')f.status('Faulted',0)
+    if(problem==='inactive')f.station.manual=false
+    if(problem==='unverified')f.tick(31000)
+    if(problem==='direct')f.start('before')
+    else f.auth('before',problem==='missing-tag'?'':'LOCAL')
+    f.tick(12001)
+    assert.notEqual(f.result('before')?.[2]?.idTagInfo?.status,'Accepted',problem)
+    assert.equal(f.station.transaction,null)
+    assert.equal(f.station.read().canStop,false)
+    assert.ok(f.actions().every(name=>name==='GetConfiguration'))
   }
 })

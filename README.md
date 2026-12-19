@@ -4,7 +4,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**Private preview 0.1.0-preview.23** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
+**Private preview 0.1.0-preview.24** · [Setup and recovery](docs/INSTALL.md) · [HOOBS lab guide](docs/HOOBS.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md)
 
 **Before you rely on overnight charging**, check how your own car and station respond to a fresh plug-in and to a bridge outage. The plugin keeps your car’s timer and electrical limits unchanged. Wallbox authorization can affect whether a session ever opens. [What to check during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -108,6 +108,8 @@ Confirm the car is unplugged and approve applying your choices. Select **Apply a
 ### 7 · Pair and test in Apple Home
 
 Open **Plugin Actions → Child Bridge Config** in Homebridge to see the dedicated child’s pairing QR code. In Apple Home tap **+ → Add Accessory**, scan the child QR and choose a room. Keep the code private. Skip this for an already paired child.
+
+In Default ID mode the wallbox may ask for authorization before reporting a cable. The bridge can answer that request when the mode and idle connector reading are fresh. This can allow immediate charging. The outlet still waits for a session or a Charging report.
 
 When immediate charging is acceptable, plug the vehicle in and watch the car app. A card-free session may open automatically. If no session is open and the plugin reports Start available, tap On once. Check the actual power draw in the car. Tap Off once and confirm that power stops. A failed or delayed tap may still complete. Check the car before trying again.
 

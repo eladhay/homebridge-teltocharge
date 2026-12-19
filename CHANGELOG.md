@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.0-preview.24 · Private preview
+
+- Answers an early card-free authorization when an authenticated, opted-in Default ID wallbox waits for a response before reporting Preparing. Requires fresh idle evidence. An authorization alone does not open a session, enable Home Start or cancel a previous Stop.
+
 ## 0.1.0-preview.23 · Private diagnostic preview
 
 - Reports whether the wallbox requested authorization or a transaction before connector confirmation. Logs when that request is released, expires or meets another idle report. Includes authorization results for deferred requests. Keeps identifiers and message content private. Charging decisions are unchanged.

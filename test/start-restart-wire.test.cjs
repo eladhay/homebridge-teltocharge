@@ -170,3 +170,29 @@ test('A direct Default ID Start on tied cable reports waits for a newer Preparin
     assert.equal(logs.filter(line=>line==='Start receipt repeated. No new session was authorized.').length,1)
     assert.ok(!logs.join(' ').includes('LAB-DEFAULT'))
   })
+
+test('An authenticated Default ID peer can wait for Authorize before sending its first Preparing', {timeout:20000},async t=>{
+  let wall=Math.floor(Date.now()/1000)*1000
+  const {launch,call,requests,logs}=defaultIdWire(t,()=>wall)
+  const station=await launch(false)
+  const stamp=()=>new Date(wall).toISOString()
+  const status=status=>call('StatusNotification',{connectorId:1,status,errorCode:'NoError',timestamp:stamp()})
+  await status('Available')
+  wall+=500
+  const idTag='LAB-DEFAULT-EARLY'
+  const auth=await call('Authorize',{idTag})
+  assert.equal(auth.idTagInfo.status,'Accepted')
+  assert.equal(station.transaction,null)
+  assert.equal(station.read().on,false)
+  await assert.rejects(station.write(true),/unconfirmed/)
+  wall+=1000
+  await status('Preparing')
+  const start=await call('StartTransaction',{connectorId:1,idTag,meterStart:10,timestamp:stamp()})
+  assert.equal(start.idTagInfo.status,'Accepted')
+  await status('Charging')
+  assert.equal(station.read().canStop,true)
+  assert.equal(station.read().inUse,true)
+  assert.equal(logs.filter(l=>l==='Session start confirmed.').length,1)
+  assert.ok(!logs.join('').includes(idTag))
+  assert.ok(requests.every(action=>['GetConfiguration','TriggerMessage'].includes(action)))
+})
