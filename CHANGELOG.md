@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.0
+
+- Added **Checks → Live monitoring** in Plugin Config. The dashboard works with the existing HomeKit child bridge.
+- Added optional 15-second OCPP reporting of six measurements with explicit consent, a saved baseline, readback and restoration. Expired, disputed and missing readings stay unknown.
+- Added an independently selectable Homebridge Matter outlet with session controls and energy measurements for compatible controllers. The original HomeKit outlet keeps its identity.
+- Added sample meter readings to the demo, desktop and mobile screenshots, and a [guide to monitoring and Matter](docs/MONITORING.md).
+- Existing installations keep both features off until configured. If you change reporting, [restore it before withdrawing Home control or downgrading](docs/INSTALL.md#roll-back-or-remove).
+
 ## 0.1.1
 
 - The running OCPP listener warns in the Homebridge log four weeks, two weeks, one week and one day before its server certificate expires, and again at expiry. Each warning includes the UTC expiry time and how to renew. Startup or wake produces one reminder for any missed deadlines.

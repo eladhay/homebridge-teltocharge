@@ -1,6 +1,6 @@
 {
   "name": "homebridge-teltocharge",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/eladhay/homebridge-teltocharge.git"
@@ -14,12 +14,13 @@
     "url": "https://github.com/eladhay"
   },
   "license": "MIT",
-  "description": "See charging status and start or stop a Teltonika TeltoCharge EVC121 in Apple Home over local OCPP 1.6J.",
+  "description": "Control a Teltonika TeltoCharge EVC121 in Apple Home over local OCPP, with optional live metering and a Matter outlet.",
   "main": "index.js",
   "type": "commonjs",
   "keywords": [
     "homebridge-plugin",
     "supports-hap",
+    "supports-matter",
     "ocpp",
     "teltonika",
     "teltocharge",
@@ -54,6 +55,7 @@
     "DEVELOPMENT.md",
     "CHANGELOG.md",
     "docs/INSTALL.md",
+    "docs/MONITORING.md",
     "docs/HOOBS.md",
     "tools/hoobs-setup.cjs",
     "docs/images/preview.png",

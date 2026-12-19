@@ -3,9 +3,9 @@ const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {distribution}=require('../tools/distribution.cjs')
 const current=require('../package.json')
-const preview={...current,version:'0.1.0-preview.10',private:true}
+const preview={...current,version:'0.2.0-preview.1',private:true}
 delete preview.publishConfig
-const release={...preview,version:'0.1.1',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
+const release={...preview,version:'0.2.0',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
 delete release.private
 
 test('Preview archives stay private and require an explicit reviewed version transition',()=>{
@@ -21,7 +21,7 @@ test('Preview archives stay private and require an explicit reviewed version tra
 })
 test('Both builds require the intended repo, Homebridge discovery metadata and no lifecycle hooks',()=>{
   for (const valid of [release,preview]) {
-    for (const change of [{name:'other'},{keywords:['homebridge-plugin']},{keywords:['supports-hap']},
+    for (const change of [{name:'other'},{keywords:['homebridge-plugin']},{keywords:['supports-hap']},{keywords:['homebridge-plugin','supports-hap']},
       {repository:{url:'https://example.invalid/'}},{license:'UNLICENSED'},{main:'different.js'},
       {scripts:{...valid.scripts,prepare:'other'}},{scripts:{...valid.scripts,postinstall:'other'}}])
       assert.throws(()=>distribution({...valid,...change}))

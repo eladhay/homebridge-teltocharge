@@ -14,6 +14,7 @@ const ui=join(root,'homebridge-ui/public')
 const {createOnboarding}=require(join(root,'lib/onboarding'))
 const {createSetup}=require(join(root,'lib/setup'))
 const {bridgeFiles}=require(join(root,'lib/commission'))
+const {createMonitor}=require(join(root,'lib/monitor'))
 const storage=fs.mkdtempSync(join(tmpdir(),'telto-example-'))
 const config=join(storage,'config.json')
 const target=process.argv[2]&&resolve(process.argv[2])
@@ -23,14 +24,74 @@ const save=()=>fs.writeFileSync(config,JSON.stringify({platforms:[{platform:'con
 const setup=createSetup(storage,{networkInterfaces:()=>({test:[{address:ip,netmask:'255.255.255.0',internal:false}]})})
 const routes=createOnboarding(storage,config,setup)
 const theme={mode:'light'}
+// The editor uses its real private approval files and monitoring engine.
+// Only the charging session and charger replies are simulated.
+function sampleCharger(){
+  const io=bridgeFiles(join(storage,'teltocharge'),setup.state().revision,'sample-device')
+  const station={verified:true,transaction:{id:7},read:()=>({status:'Charging',inUse:true})}
+  const outgoing=[]
+  const monitor=createMonitor({manual:true,meterStore:io,bindingCurrent:io.current},station,frame=>outgoing.push(frame))
+  const original={MeterValuesSampledData:'Energy.Active.Import.Register',MeterValueSampleInterval:'3600'}
+  const settings={...original}
+  monitor.boot()
+  function report(connectorAt=Date.now()){
+    io.publishStatus({listening:true,authenticated:true,identified:true,connector:'Charging',connectorAt,
+      session:true,canStop:true,nativeActive:true,native:{value:'2',verified:true,state:'verified'},...monitor.read()})
+  }
+  function complete(action){
+    assert.equal(routes['/state']().live.reporting.busy,true)
+    const keys=Object.keys(original)
+    const writes=action==='enable'?keys:[...keys].reverse()
+    // Two changes, each followed by an independent read of both keys.
+    for(const expected of [null,writes[0],null,writes[1],null]){
+      monitor.tick(false)
+      assert.equal(outgoing.length,1)
+      const [,id,kind,payload]=outgoing.shift()
+      if(!expected){
+        assert.equal(kind,'GetConfiguration')
+        assert.deepEqual(payload.key,keys)
+        monitor.receive([3,id,{configurationKey:keys.map(key=>({key,value:settings[key],readonly:false}))}])
+      }else{
+        assert.equal(kind,'ChangeConfiguration')
+        assert.equal(payload.key,expected)
+        settings[expected]=payload.value
+        monitor.receive([3,id,{status:'Accepted'}])
+      }
+    }
+    assert.equal(io.takeMeterRequest(),null)
+    assert.equal(monitor.read().monitoring,action==='enable')
+    if(action==='enable'){
+      assert.equal(settings.MeterValuesSampledData.split(',').length,6)
+      assert.equal(settings.MeterValueSampleInterval,'15')
+    }else{
+      assert.deepEqual(settings,original)
+      assert.equal(io.loadMeterRecord(),null)
+      assert.equal(monitor.read().meter,null)
+    }
+  }
+  function sample(at){
+    const point=(measurand,value,unit,phase)=>({measurand,value:String(value),unit,phase})
+    const sampledValue=[
+      point('Power.Active.Import',10920,'W'),point('Energy.Active.Import.Register',1028450,'Wh'),
+      point('Current.Offered',16,'A'),point('Temperature',31.5,'Celsius'),
+      ...[15.8,15.9,16].map((n,i)=>point('Current.Import',n,'A','L'+(i+1))),
+      ...[230,231,229].map((n,i)=>point('Voltage',n,'V','L'+(i+1)+'-N'))
+    ]
+    monitor.receive([2,'demo','MeterValues',{connectorId:1,transactionId:station.transaction.id,
+      meterValue:[{timestamp:new Date(at).toISOString(),sampledValue}]}],[3,'demo',{}])
+  }
+  return {report,complete,sample}
+}
 async function verify(browser){
   save()
   const version=require(join(host,'package.json')).version
   const renderer=new PluginsSettingsUiService(null,null,{webRoot:'',package:{version},uiSettings:()=>({formAuth:true})},null)
   // Supply only sample plugin metadata. No live instance or config is queried.
   const pageBody=await renderer.buildIndexHtml({plugin:{name:'homebridge-teltocharge'},publicPath:ui},'')
-  const page=await browser.newPage({viewport:{width:730,height:1250},deviceScaleFactor:2,acceptDownloads:true})
+  const page=await browser.newPage({viewport:{width:730,height:1250},deviceScaleFactor:2,acceptDownloads:true,
+    locale:'en-US',timezoneId:'UTC'})
   const issues=[]
+  const meterRequests=[]
   page.setDefaultTimeout(5600)
   page.on('pageerror',e=>issues.push(e.message))
   const outer=`<!doctype html><style>*{margin:0;border:0}iframe{width:100%;height:1900px;display:block}</style>
@@ -57,6 +118,7 @@ async function verify(browser){
       case 'button.save.disabled':enabled=false;break
       case 'request':
         try {
+          if(m.path==='/meter')meterRequests.push(m.body.action)
           data=routes[m.path](m.body)
           if(data?.passwordHex)secret=data.passwordHex
         } catch(e){return {success:false,data:{message:e.code}}}
@@ -93,11 +155,31 @@ async function verify(browser){
     assert.equal(await el('#tc-secret').count(),0)
     const text=await body.innerText()
     assert.ok(!text.includes('SAMPLE-TEST-000')&&(!secret||!text.includes(secret)))
+    assert.doesNotMatch(text,/sample-device|02:01:02:03:04:05|meterRevision/)
     if(target) {
       // Capture the resting view while keeping live keyboard navigation intact.
       await body.evaluate(e=>e.ownerDocument.activeElement?.blur())
       await body.screenshot({path:join(target,'setup-'+id+'.png'),animations:'disabled'})
     }
+  }
+  async function captureMeter(id){
+    await reload()
+    if(theme.mode==='dark')await el('#tc.dark').waitFor()
+    await click('monitor')
+    assert.equal(await el('#tc-meter-state').innerText(),'Fresh')
+    const text=await el('#tc-meter-body').innerText()
+    assert.match(text,/4 s ago/)
+    assert.match(text,/Charger report 8 s ago/)
+    assert.match(text,/Session confirmed · Stop available/)
+    assert.deepEqual(await el('#tc-meter-values dt').allTextContents(),
+      ['Power','Energy register','Current drawn','Current offered','Voltage','Temperature'])
+    assert.deepEqual(await el('#tc-meter-values dd:not(.phase)').allTextContents(),
+      ['10.92 kW','1,028.45 kWh','16 A','31.5 °C'])
+    assert.deepEqual(await el('#tc-meter-values .phase > span').allTextContents(),
+      ['L1','L2','L3','L1-N','L2-N','L3-N'])
+    assert.deepEqual(await el('#tc-meter-values .phase b').allTextContents(),
+      ['15.8 A','15.9 A','16 A','230 V','231 V','229 V'])
+    await capture(id)
   }
   try{
     await reload()
@@ -229,6 +311,66 @@ async function verify(browser){
     save()
     await click('stage-current')
     assert.ok(await el('#tc-note.issue').isVisible())
+    assert.equal(enabled,false)
+    // A Matter review must leave the existing HAP child and private consent
+    // alone. Reopen to verify both directions against the saved host block.
+    theme.mode='light'
+    await page.setViewportSize({width:730,height:1250})
+    blocks[0]._bridge.matter={port:5541}
+    save()
+    const before=structuredClone(blocks[0])
+    report('2')
+    for(const on of [true,false]){
+      await reload();await click('step-6')
+      assert.equal(await el('#tc-matter').isChecked(),!on)
+      assert.ok(await btn('stage-matter').isDisabled())
+      await el('#tc-matter').setChecked(on)
+      await click('stage-matter')
+      assert.equal(staged,undefined)
+      assert.equal(blocks[0].matterOutlet===true,!on)
+      await click('commit')
+      assert.match(await el('#tc h2').innerText(),/settings verified/)
+      assert.deepEqual(blocks[0],{...before,matterOutlet:on})
+      assert.equal(routes['/state']().childMatter,true)
+      assert.equal(routes['/state']().hostMatterOutlet,on)
+    }
+    assert.equal(saves,5)
+    const charger=sampleCharger()
+    charger.report()
+    await reload();await click('monitor')
+    assert.equal(await el('#tc-meter-state').innerText(),'Monitoring off')
+    await el('#tc-reporting summary').click()
+    await click('meter-enable')
+    assert.ok(await el('#tc-note.issue').isVisible())
+    await check('meter-enable');await click('refresh')
+    assert.deepEqual(meterRequests,[])
+    await click('meter-enable')
+    assert.deepEqual(meterRequests,['enable'])
+    charger.complete('enable')
+    // Freeze only the browser clock. The worker still validates real file
+    // timestamps and the editor computes both sample ages.
+    const anchor=Date.now()+1000
+    charger.sample(anchor-4000)
+    charger.report(anchor-8000)
+    await page.clock.setFixedTime(anchor)
+    await captureMeter('monitor')
+    theme.mode='dark'
+    await page.setViewportSize({width:390,height:1500})
+    await captureMeter('monitor-mobile')
+    await el('#tc-reporting summary').click()
+    await check('meter-restore')
+    assert.deepEqual(meterRequests,['enable'])
+    await click('meter-restore')
+    assert.deepEqual(meterRequests,['enable','restore'])
+    charger.complete('restore')
+    charger.report()
+    await page.clock.setFixedTime(Date.now()+1000)
+    await click('refresh')
+    assert.match(await el('#tc-reporting').innerText(),/confirmed its original reporting settings/)
+    assert.equal(await el('#tc-meter-state').innerText(),'Monitoring off')
+    assert.equal(await el('#tc-meter-values .no-value').count(),6)
+    assert.equal(saves,5)
+    assert.deepEqual(blocks[0],{...before,matterOutlet:false})
     assert.equal(enabled,false)
     assert.deepEqual(issues,[])
     console.log('Browser checks passed with Homebridge UI '+version+' and synthetic charger data.')

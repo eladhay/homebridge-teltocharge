@@ -33,3 +33,5 @@ enable-no-auth.json
 restore-no-auth.json
 default-id-used.json
 restore-no-auth-used.json
+meter-request.json
+meter-original.json

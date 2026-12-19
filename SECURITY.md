@@ -14,7 +14,7 @@ Use a maintained Homebridge 2 installation for a new deployment. Homebridge 1.11
 - Keep `connection.json`, `key.pem` and `cert.pem` outside the repository, in the service account’s private `teltocharge` directory under Homebridge storage. Use mode `0700` on that directory and `0600` on each file. Treat password hashes and authorization tags as sensitive. Use a unique, randomly generated credential.
 - Record the current charger settings and a way back before enabling OCPP. Verify plug-in authorization, vehicle scheduling, current limits and behavior when Homebridge is unavailable. Preserve the charger’s own protections.
 
-Native plug and charge may allow anyone with access to the cable to charge. Verify the behavior of a fresh plug-in with the owner present. The one-use setup permit can change its persistent authorization mode. An unclaimed change expires after five minutes or when the listener restarts. Cancel expired requests and verify the station before trying again. Keep backups away from older preview installations, which may still act on recently queued permissions. Check the value by readback, keep the permit files private, and review backup access. Home control still requires an authenticated HAP session.
+Native plug and charge may allow anyone with access to the cable to charge. Verify the behavior of a fresh plug-in with the owner present. The one-use setup permit can change its persistent authorization mode. An unclaimed change expires after five minutes or when the listener restarts. Cancel expired requests and verify the station before trying again. Keep backups away from older preview installations, which may still act on recently queued permissions. Check the value by readback, keep the permit files private, and review backup access. The HomeKit outlet requires an authenticated HAP session.
 
 ## Editor and recovery boundary
 
@@ -30,9 +30,17 @@ Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `U
 
 Certificate creation uses a temporary owner-only directory inside bridge storage. The one-use issuer key is encrypted with a random passphrase delivered to OpenSSL through a pipe. The wizard removes the workspace on success or error. After an abrupt process termination a private signing directory may remain. Treat it as sensitive because it can contain the server key. Keep it out of support requests.
 
-Profile writes and device requests take effect independently of the platform save. The bridge rechecks its profile before accepting new sessions. A mismatch disables new starts and authorizations. Restart the child to load new settings. State recovery never restores a pending command. A Stop still needs a known session and an authenticated Home request. See [recovery procedures](docs/INSTALL.md#recover-a-session).
+Profile writes and device requests take effect independently of the platform save. The bridge rechecks its profile before accepting new sessions. A mismatch disables new starts and authorizations. Restart the child to load new settings. State recovery never restores a pending command. A Stop still needs a known session and an authenticated request from a paired HomeKit or Matter controller. See [recovery procedures](docs/INSTALL.md#recover-a-session).
 
 Keep a single editor open. The plugin checks the host revision twice during **Save to Homebridge** and verifies protected settings on disk afterward. In secure browser contexts it also compares the complete configuration block with the host digest. The Homebridge save API can still replace a simultaneous edit between the final check and the write. Close the editor and verify the child settings if any save is uncertain.
+
+## Metering and optional Matter control
+
+Treat charging patterns as private. The plugin stores a current numeric snapshot in the private bridge status file. Metering adds a station-bound record of the original reporting settings. Keep these files and all backups out of shared folders, logs and support requests. Homebridge and controllers may cache values. A stale value can remain visible while a client reconnects.
+
+The authenticated editor can approve a reporting change for the verified wallbox. Each unclaimed request expires after 30 seconds or on listener replacement. The requested list and interval can persist on the wallbox. Keep the original record until a verified restore. A bridge restart checks a saved record without resending setting changes.
+
+Enabling the optional Matter outlet grants an additional control path to commissioned controllers. Treat every paired household and automation as capable of starting a charge. Review controller permissions and keep pairing codes private. The outlet accepts explicit On and Off from a verified controller session. The plugin rejects uncommissioned requests, local UI commands, Toggle, timed control and scene recall on this endpoint.
 
 ## Uncertain behavior
 

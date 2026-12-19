@@ -41,6 +41,12 @@
         "default": 9443,
         "minimum": 1024,
         "maximum": 65535
+      },
+      "matterOutlet": {
+        "type": "boolean",
+        "title": "Offer a Matter outlet",
+        "default": false,
+        "description": "Optional for manual mode on a compatible Homebridge 2 child. Enable Matter in Child Bridge Config and pair separately. HomeKit remains available. Live power requires meter reporting."
       }
     }
   },

@@ -16,14 +16,14 @@ const {distribution}=require('./distribution.cjs')
 const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge')
 const allow = [
   'package.json', 'config.schema.json', 'index.js', 'README.md', 'LICENSE', 'demo/TeltoCharge.html',
-  'lib/server.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
+  'lib/server.js','lib/monitor.js','lib/meters.js','lib/matter.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
   'lib/diagnostics.js','lib/hoobs.js','tools/hoobs-setup.cjs','docs/HOOBS.md',
   'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js',
   'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
   'homebridge-ui/public/editor.js',
-  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs']
+  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs','monitor','monitor-mobile']
     .map(s=>'docs/images/setup-'+s+'.png'),
-  'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md',
+  'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md','docs/MONITORING.md',
   'docs/images/preview.png','docs/images/charging.png'
 ]
 const wsFiles = [
@@ -89,7 +89,8 @@ function verify(tmp) {
   const packedTests = tests.filter(name=>/TELTO_PACKAGE|require\(['"]\.\/host\.cjs['"]\)/
     .test(readFileSync(join(root,name),'utf8')))
   for (const name of ['test/platform.test.cjs','test/loopback.test.cjs','test/host-lifecycle.test.cjs','test/demo-transition.test.cjs','test/hap-authorization.test.cjs',
-    'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/recovery.test.cjs','test/recovery-wire.test.cjs',
+    'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/meter-commission.test.cjs','test/meter-wire.test.cjs','test/recovery.test.cjs','test/recovery-wire.test.cjs',
+    'test/matter-runtime.test.cjs','test/matter-controller.test.cjs','test/matter.test.cjs','test/meters.test.cjs','test/meters-reporting.test.cjs','test/editor-monitor.test.cjs',
     'test/start-restart-wire.test.cjs','test/native-wire.test.cjs','test/certificate-expiry.test.cjs']) {
     assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
   }

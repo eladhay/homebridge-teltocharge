@@ -8,6 +8,8 @@ Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the n
 
 ## Install on Homebridge
 
+**Upgrading to 0.2.0?** Back up first. Keep your existing child bridge and pairing. [Live monitoring and Matter](MONITORING.md) are optional. Installing the update leaves both off for users upgrading from 0.1.1.
+
 ### Prepare a backup
 
 The wizard checks file ownership and Unix permissions as soon as you open it. Use macOS or Linux with one service account for Homebridge and the UI. That account must own the storage directory. Choose a real directory that other users and groups cannot write to. Native Windows lacks the ownership check used by the wizard. The standalone HTML demo works independently of these requirements.
@@ -27,7 +29,7 @@ The wizard checks file ownership and Unix permissions as soon as you open it. Us
 If the UI manages your plugins, skip this section. For a manually managed server, check that `npm root -g` under the service installation points to the directory Homebridge actually searches. Use the account authorized to manage that installation. Install one copy only.
 
 ```sh
-npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.1.1
+npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.2.0
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -52,10 +54,17 @@ For a custom plugin directory, use its normal package manager. Continue with Plu
 
 **Sessions from an older build.** Early builds such as preview.8 did not save a transaction record. After an upgrade, a fresh Charging report can turn the tile On while Stop is unavailable. The plugin refuses to guess the transaction ID. Check power in the car and use the vehicle controls to stop if necessary.
 
+## Add monitoring or Matter to an existing outlet
+
+Keep the same child, HAP setting and wallbox credentials. After the upgrade, verify the original outlet and check the connection before changing anything. The [monitoring guide](MONITORING.md) covers both optional features. They work independently. Save another private backup after changing the station's reporting settings so you have its original values for restoration.
+
 ## How saving works
 
 | Action | Effect |
 | --- | --- |
+| Enable live monitoring | Requests a change to two persistent reporting settings on the verified wallbox. The plugin records their prior values before any write. |
+| Restore original reporting | Reverses those reporting changes after checking the stored values against the charger. |
+| Review Matter setting | Stages the plugin option. Save it, then check the child bridge's separate Matter setting and pairing. Preserve HAP. |
 | Try the demo | Uses sample states in the editor. Staging the optional demo outlet requires a separate save. |
 | Create credentials | Writes the local inspection profile immediately. Store the one-time password before saving, closing the editor or hiding it permanently. It clears after five minutes. Confirm that you saved it when prompted on the review screen. |
 | Stage settings | Opens a local review. **Back** discards that review. Use **Save to Homebridge** in the review to submit the platform settings. The outer Save button stays disabled. |
@@ -125,7 +134,7 @@ Older builds lack this history. Before changing versions, resolve pending Home c
 
 After a disconnect the plugin discards live authority. The local recovery record is only a candidate. It must contain a transaction issued by this plugin for this station less than 48 hours ago. After authenticated identification, the plugin requires a timestamped active connector status and a current matching meter sample, both from the new connection and less than 30 seconds old. An old meter reading, unknown identifier or fresh charging status alone cannot grant Stop. Conflicts block further starts until an unambiguous cable boundary.
 
-In **Checks**, **Session recovered** means the bridge matched the transaction. You can still see **Stop unavailable** if the station previously reported Stop as unsupported for that session. Use the car's controls if Stop is unavailable or the session is uncertain. Even when **Stop available** appears, only a new authenticated Home action sends the request. Confirm the result in the car.
+In **Checks**, **Session recovered** means the bridge matched the transaction. You can still see **Stop unavailable** if the station previously reported Stop as unsupported for that session. Use the car's controls if Stop is unavailable or the session is uncertain. Even when **Stop available** appears, a new request from a paired HomeKit or Matter controller is required to send Stop. Confirm the result in the car.
 
 Home may retain a stale tile. A Home write waits up to 6.5 seconds. An accepted Start may still produce a matching transaction within 30 seconds on that connection. No automatic command retry is issued.
 
@@ -182,6 +191,8 @@ If the new set fails, [check the connection](#diagnose-a-connection) before repl
 **Check the vehicle first.** Stop any session with the vehicle controls, confirm zero power and unplug when safe. Pause any Home automations for this outlet. Stopping the bridge neither guarantees that charging stops nor reverses a persistent wallbox setting.
 
 **Unexpected Start, failed Stop or suspected unauthorized access.** Avoid further Home commands. [Stop the affected child](#keep-the-original-pairing) and keep it stopped. If the plugin is suspect or unavailable, use the manufacturer's controls or authorized support to check and restore the station's recorded settings. Keep the car unplugged until the result is clear. [Report security concerns privately](../SECURITY.md#reporting-an-issue).
+
+**Planned rollback or removal with a trusted, connected plugin.** If you enabled monitoring, open **Checks → Live monitoring → Reporting settings**. Select **Restore original reporting** and confirm restoration before withdrawing Home control. A plugin downgrade or backup restore cannot undo changes on the physical charger. If your target version lacks Matter support, review linked automations and make sure you have a working HomeKit pairing before removing the Matter connection.
 
 ### Return to charging without the plugin
 

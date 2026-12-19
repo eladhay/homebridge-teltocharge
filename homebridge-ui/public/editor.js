@@ -9,6 +9,7 @@
     const x=data[0]
     if(!x || typeof x!=='object'||Array.isArray(x)||x.accessory||x.plugin_map||
       ![undefined,'TeltoCharge','homebridge-teltocharge.TeltoCharge'].includes(x.platform)||
+      ![undefined,false,true].includes(x.matterOutlet)||
       ![undefined,'off','demo','inspect','manual'].includes(x.mode))failure('HOST')
     return [{...x,platform:x.platform||'TeltoCharge'}]
   }
@@ -20,6 +21,16 @@
     if(live&&(!s.configured||mode!==s.mode||!s.address||!s.port))failure('STALE')
     if(mode==='manual'&&(!s.child||(!s.aligned&&!confirmed)))failure('REACTIVATE')
     return [{...prior,name:name.trim(),mode,...(live?{bindAddress:s.address,port:s.port}:{})}]
+  }
+  // Matter has its own review. A pending name edit, a profile mismatch or a
+  // draft Access choice must never activate or rewrite anything else here.
+  function buildMatter(data,s,enabled) {
+    const prior=blocks(data)[0]
+    if(!prior||typeof enabled!=='boolean'||(prior.matterOutlet===true)!==s.hostMatterOutlet||
+      (prior.mode??'off')!==s.hostMode)failure('STALE')
+    if(enabled===s.hostMatterOutlet)failure('NO_CHANGE')
+    if(enabled&&(!s.configured||!s.child||!s.aligned||s.mode!=='manual'||prior.mode!=='manual'))failure('VERIFY')
+    return [{...prior,matterOutlet:enabled}]
   }
   const waitForStatus='Keep the car unplugged. Wait in Checks for a new Available report from the charger, then refresh. Access changes need a report no more than 15 seconds old.'
   const connectorAge=l=>Number.isSafeInteger(l?.connectorAt) && l.connectorAt>0 &&
@@ -52,6 +63,92 @@
     const control=l.pending?'Request pending':l.canStop?'Stop available':
       l.session||l.uncertain||l.connector==='Charging'?'Stop unavailable':l.canStart?'Start available':'Controls idle'
     return session+' · '+control
+  }
+  const metrics=[
+    ['powerW','Power','W'],['energyWh','Energy register','Wh'],
+    ['currentA','Current drawn','A'],['offeredA','Current offered','A'],
+    ['voltageV','Voltage','V'],['temperatureC','Temperature','°C']
+  ]
+  const phaseNames=['L1','L2','L3','N','L1-N','L2-N','L3-N','L1-L2','L2-L3','L3-L1']
+  const activeConnectors=['Charging','SuspendedEV','SuspendedEVSE']
+  const idleConnectors=['Available','Preparing','Finishing']
+  const meterLifetime=45000
+  const format=new Intl.NumberFormat(undefined,{maximumSignificantDigits:9})
+  const available=(l,now)=>l?.listening===true&&l.authenticated===true&&l.identified===true&&!l.error&&
+    Number.isSafeInteger(l.at)&&l.at>0&&l.at<=now&&now-l.at<=15000
+  function reading(value,unit) {
+    if(!Number.isFinite(value))return '<span class="no-value" aria-label="Not reported">—</span>'
+    const kilo=(unit==='W'||unit==='Wh')&&Math.abs(value)>=1000
+    return `${format.format(kilo?value/1000:value)} <span>${kilo?'k':''}${unit}</span>`
+  }
+  function meterSnapshot(l,now=Date.now(),expiredAt=null){
+    const online=available(l,now)
+    const active=online&&l.monitoring===true
+    const session=active&&l.session===true&&!l.uncertain&&activeConnectors.includes(l.connector)
+    const at=session&&(l.meter?.at??expiredAt)
+    const dated=Number.isSafeInteger(at)&&at>0&&at<=now
+    const stale=dated&&now-at>=meterLifetime
+    const sample=dated&&!stale?l.meter:null
+    const paused=online&&['SuspendedEV','SuspendedEVSE'].includes(l.connector)
+    let hasData=false
+    const tiles=metrics.map(([key,label,unit])=>{
+      const byPhase=phaseNames.filter(p=>Number.isFinite(sample?.phases?.[p]?.[key]))
+      const reported=Number.isFinite(sample?.[key])
+      if(reported||byPhase.length)hasData=true
+      // Only show an aggregate if the bridge supplied it. Per-phase currents
+      // and voltages in particular cannot be added to obtain a line reading.
+      const main=reported||!byPhase.length?`<dd>${reading(sample?.[key],unit)}</dd>`:''
+      const rows=byPhase.map(p=>`<dd class="phase"><span>${p}</span><b>${reading(sample.phases[p][key],unit)}</b></dd>`)
+      return `<div><dt>${label}</dt>${main}${rows.join('')}</div>`
+    })
+    const busy=online&&l.reporting?.busy===true
+    const state=!online?'Offline':busy&&!active?'Pending':!active?'Monitoring off':stale?'Stale':!hasData?'No readings':paused?'Paused':'Fresh'
+    const stamp=dated?`<time datetime="${new Date(at).toISOString()}">${html(new Date(at).toLocaleString())}</time>`:''
+    const detail=!online?'No recent verified connection. Check the car directly.':
+      busy&&!active?'Waiting for the charger to confirm its reporting settings.':
+      !active?'Open Reporting settings below to review live monitoring.':
+      !session?'Readings require a confirmed charging session.':
+      stale?`Last sample ${stamp}. Readings expire after 45 seconds.`:
+      !hasData?(stamp?`No supported values in the sample at ${stamp}.`:'Waiting for a meter sample. The charger may report only during a session.'):
+      `Sampled ${stamp} · ${Math.ceil((now-at)/1000)} s ago`
+    return `<div class="split"><h3>Meter readings</h3>
+        <span class="pill ${state==='Fresh'?'ok':stale||!online?'attention':''}" id="tc-meter-state" role="status">${state}</span></div>
+      <small>${detail}</small>
+      <dl id="tc-meter-values">${tiles.join('')}</dl>
+      <small>A dash means no recent reading. The charger’s energy register can differ from this session’s usage.</small>`
+  }
+  const reportingText={
+    idle:'No change requested.',
+    unverified:'The charger’s reporting settings have not been verified.',
+    checking:'Reading the charger’s reporting settings…',
+    writing:'Changing reporting on the charger…',
+    verifying:'Checking what the charger saved…',
+    enabled:'The charger confirmed all six measurements every 15 seconds.',
+    restored:'The charger confirmed its original reporting settings.',
+    unsupported:'The charger does not support the requested reporting settings.',
+    conflict:'Reporting differs from the saved settings. Check the charger before making any changes.',
+    rejected:'The charger rejected a reporting change. Check its settings before trying again.',
+    timeout:'No confirmation from the charger. A change may have applied. Check before retrying.',
+    rebootRequired:'The charger requested a reboot. The plugin will not restart it. Check the car first and follow the charger’s instructions.',
+    storage:'The bridge could not verify its private reporting records. Check the child bridge logs.',
+    failed:'Reporting could not be confirmed. Check the charger and the child bridge logs.'
+  }
+  function meterAccess(s,now=Date.now()){
+    const l=s.live,r=l?.reporting
+    if(!s.configured||!s.aligned||!s.child||s.mode!=='manual'||s.hostMode!=='manual')
+      return {reason:'Finish setup and enable Home control on the dedicated child before changing reporting.'}
+    if(!available(l,now)||!l.meterRevision||typeof l.meterRevision!=='string'||!r||
+       !Object.hasOwn(reportingText,r.state)||typeof l.monitoring!=='boolean')
+      return {reason:'Wait for a verified connection and a recent report from the child bridge.'}
+    if(r.busy!==false||['checking','writing','verifying'].includes(r.state))
+      return {reason:'Wait for the result before making another change.'}
+    if(r.state==='storage')return {reason:'Check the private reporting record before making any changes.'}
+    if(s.blocked||s.guard||s.queued||l.native?.rebootRequired||l.uncertain||l.pending||
+       !(l.session===true?activeConnectors:idleConnectors).includes(l.connector))
+      return {reason:'Resolve any pending changes or charger issues in Checks first.'}
+    if(!Number.isSafeInteger(l.connectorAt)||l.connectorAt>now||now-l.connectorAt>=90000)
+      return {reason:'Wait for a new connector report from the charger. This page updates automatically.'}
+    return {enable:!l.monitoring,restore:r.canRestore===true}
   }
   function problem(s) {
     const l=s.live
@@ -116,6 +213,7 @@
   }
   async function checkHostSnapshot(config,state) {
     if(Boolean(config[0]?._bridge?.username)!==state.child)failure('STALE')
+    if((config[0]?.matterOutlet===true)!==(state.hostMatterOutlet===true))failure('STALE')
     // Web Crypto is available in secure contexts and on localhost.
     if(window.crypto?.subtle){
       const data=new TextEncoder().encode(JSON.stringify(config))
@@ -124,14 +222,19 @@
         failure('STALE')
     }
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={blocks,build,problem,ready,connectorLabel,sessionLine,offlineDiagnostics,isHoobsEditor,saveReviewed};return}
+  if(typeof module!=='undefined'&&module.exports){
+    module.exports={blocks,build,buildMatter,problem,ready,connectorLabel,sessionLine,meterSnapshot,meterAccess,
+      offlineDiagnostics,isHoobsEditor,saveReviewed}
+    return
+  }
 
   const host=window.homebridge
   const $=id=>document.getElementById('tc-'+id)
   const field=id=>$(id)?.value.trim()||''
   const yes=id=>$(id)?.checked===true
   const view=$('view')
-  let s,original,name,screen=0,busy=false,staged=false,secret='',timer,refresh,sim='Waiting',polling=false,locked=false
+  let s,original,name,screen=0,busy=false,staged=false,secret='',timer,refresh,expiry,sim='Waiting',polling=false,locked=false
+  let expiredAt=null,settingsMarkup=''
   const draft={identity:'HomeCharger',address:'',port:'9443',serial:''}
   const err={
     HOST:'Open Plugin Config in Homebridge and check that the platform settings are valid.',
@@ -143,6 +246,8 @@
     UNSAFE_DIRECTORY:'The teltocharge directory must be owned by the Homebridge service and have permissions 0700.',
     UNSAFE_FILE:'A private file has unexpected ownership or permissions. Use regular files with mode 0600.',
     BUSY:'Another setup is in progress. Wait for it to finish before reopening.',
+    METER:'The reporting change could not be confirmed. Refresh Live monitoring and check the charger before trying again.',
+    NO_CHANGE:'Change the Matter outlet option to review it.',
     INCOMPLETE:'A private profile is incomplete. Restore it from your backup before continuing.',
     INVALID_BINDING:'Check the existing private profile and TLS files. They have been left in place.',
     INVALID_TLS:'Certificate and key validation failed. Check your existing private files.',
@@ -182,6 +287,10 @@
       locked=true
       host?.disableSaveButton?.()
     }
+    if(screen===9&&code==='VERIFY')
+      return note('Check the manual profile and wait for a verified connector report with no pending changes.',true)
+    if(screen===9&&code==='BUSY')
+      return note('Another change is in progress. Wait for its result in Reporting settings.',true)
     note(err[code]||'Unable to complete this step. Review the child bridge logs and reopen settings before trying again.',true)
   }
   async function limit(p) {
@@ -227,12 +336,17 @@
   }
   function demo(){
     const lost=sim==='Offline',run=sim==='Charging',on=run||sim==='Waiting'
+    const at=Date.now()
+    const sample=lost?null:{at,listening:true,authenticated:true,identified:true,monitoring:true,
+      connector:run?'Charging':on?'SuspendedEV':'Preparing',session:on,
+      meter:!on?null:{at,powerW:run?7360:0,energyWh:1028450,currentA:run?32:0,offeredA:32,voltageV:230,temperatureC:run?31.5:24}}
     return `<div class="kicker">Offline example</div><h2>EV Charger Demo</h2>
       <p class="hint">Explore sample states here without changing settings or contacting a real charger.</p>
       ${box(statusRow('Outlet','A session can wait for the car.',on&&!lost,lost?'Unknown':on?'On':'Off')+
         statusRow('In use','The charger reports power delivery.',run,lost?'Unknown':run?'Yes':'No'))}
       ${actions(...['Ready','Waiting','Charging','Offline'].map(v=>button('sim-'+v,v,sim===v?'primary':'')))}
       ${msg(({Waiting:'The car is waiting for its timer. The session stays open.',Charging:'The car is drawing power in this example.',Ready:'The cable is connected with no open session.',Offline:'Live status is unknown. Home controls are unavailable.'})[sim])}
+      ${box('<div class="kicker">Live monitoring · sample data</div>'+meterSnapshot(sample,at))}
       ${!s.configured?box('<h3>Try an outlet in Apple Home</h3><p class="hint">Save the demo and follow the child bridge instructions for a separate virtual outlet. It opens no OCPP listener.</p>'+actions(button('stage-demo','Stage demo outlet'))):''}
       ${actions(go(0,'Back'),go(s.configured?4:1,s.configured?'Check connection':'Set up a real charger','primary'))}`
   }
@@ -310,12 +424,52 @@
         statusRow('Connector 1',connectorLabel(l),ok&&label!=='Unknown'&&connectorAge(l)<=15000,label))+
       box(`<div class="split"><strong>${s.mode==='manual'?'Apple Home control':'Inspection only'}</strong>${button('refresh','Refresh','inline')}</div>
         <p>${sessionLine(l)}</p>
-        <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>`,'panel')+
+        <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>
+        ${button('monitor','Live monitoring →','inline')}`,'panel')+
       msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
       offlineDiagnostics(ok?l.offlineSettings:null)+
       (!s.child?msg('After saving, choose Plugin Actions → Set Up Child Bridge. Enable Use Child Bridge, save and restart the parent once. Reopen Plugin Config afterward.'):'')+
       (!s.aligned&&s.mode==='manual'&&s.child?tick('reactivate','I verified the unplugged charger and approve reactivating this manual profile, including its existing card-free and tag permissions.'):'')+
       actions(go(3,'Phone'),(!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):''),go(5,'Review access →','primary'))
+  }
+  function reporting(){
+    const l=s.live,access=meterAccess(s)
+    const state=l?.reporting?.state
+    const waiting=l?.reporting?.busy&&!['checking','writing','verifying'].includes(state)
+    const result=!available(l,Date.now())||!Object.hasOwn(reportingText,state)?'Reporting status unknown.':
+      waiting?'A request is waiting for the bridge. It expires after 30 seconds if the bridge cannot start it.':reportingText[state]
+    const enable=access.enable?`
+      <p>Ask this charger to send power, energy, current drawn, current offered, voltage and temperature every <strong>15 seconds</strong>. Actual readings depend on the charger.</p>
+      <p>This saves your approval privately for this charger and changes its reporting settings. The changes can persist after the plugin stops. Closing this window or turning off Matter leaves them in place.</p>
+      <p>Use Restore original reporting here to undo the change. If the charger requires a reboot, the plugin will leave it to you.</p>
+      ${tick('meter-enable','I approve all six readings every 15 seconds for this verified charger.')}
+      ${actions(button('meter-enable','Enable live monitoring','primary'))}`:''
+    const restore=access.restore?`
+      <p>Restore the charger’s original measurement list and reporting interval. This also turns off live monitoring and its optional Matter power reading.</p>
+      ${tick('meter-restore','I approve restoring the saved reporting settings on this charger.')}
+      ${actions(button('meter-restore','Restore original reporting'))}`:''
+    return `<details id="tc-reporting"><summary>Reporting settings${enable&&!restore?' · Enable':restore&&!enable?' · Restore':''}</summary>
+      <p>${result}</p>${enable}${restore}
+      ${access.reason?msg(access.reason):!enable&&!restore?msg('No reporting change is available. Check the charger’s current settings.'):''}
+    </details>`
+  }
+  function monitorBody(){
+    const l=s.live,online=available(l,Date.now())
+    const paused=online&&(l.connector==='SuspendedEV'?'Paused by the car':l.connector==='SuspendedEVSE'?'Paused by the charger':'')
+    const connector=online&&[...activeConnectors,...idleConnectors,'Faulted','Unavailable','Reserved'].includes(l.connector)?
+      paused||l.connector:'Unknown'
+    return box(meterSnapshot(l,Date.now(),expiredAt))+
+      box(`<div class="split"><h3>Charging session</h3><strong>${connector}</strong></div>
+        <p>${online?sessionLine(l):'Session status unknown'}</p>
+        <small>${online?connectorLabel(l)+'. ':''}Check the car to confirm power delivery.</small>`,'panel')
+  }
+  function monitor(){
+    settingsMarkup=reporting()
+    return `<div class="kicker">Connector 1 · Local meter</div>
+      <div class="split"><h2>Live monitoring</h2>${button('refresh','Refresh','inline')}</div>
+      <p class="hint">Updates automatically. Opening this page leaves the charger’s settings unchanged.</p>
+      <div id="tc-meter-body">${monitorBody()}</div>
+      <div id="tc-meter-settings">${settingsMarkup}</div>`+actions(go(4,'Back to Checks'))
   }
   const modes={'0':'Authorization required','1':'No authorization','2':'Default ID'}
   function nativePanel(){
@@ -344,7 +498,8 @@
       (s.live?.native?.value?msg('Charger reports '+html(modes[s.live.native.value])+' (mode '+html(s.live.native.value)+'). OCPP security stays at Level 2.'):'')+
       nativePanel()+
       box(`<h3>Bridge permissions</h3><p class="hint">${s.mode==='manual'?'Home control is enabled in the private profile.':'Inspection currently denies all charging authorization.'}</p>
-      ${tick('home','Allow paired Apple Home users and automations to request Start and Stop.',s.mode==='manual')}
+      ${s.live?.reporting?.canRestore?msg('Before withdrawing Home control, restore original reporting in Checks → Live monitoring while the charger is connected.','attention'):''}
+      ${tick('home','Allow paired HomeKit and Matter controllers and their automations to request Start and Stop.',s.mode==='manual')}
       ${tags?msg('Configured local tags are preserved. Review them privately before changing authorization.','attention'):
         tick('card','Allow card-free operation in verified modes 1 and 2. Anyone who can reach the cable may charge. Power can resume after an outage.',s.nativeNoAuth)+
         (s.nativeNoAuth&&!s.allowDefaultId?tick('legacy','Keep the existing restriction to mode 1. Uncheck only to allow Default ID.',true):'')+
@@ -357,6 +512,18 @@
       msg('Saving permissions does not write the wallbox mode. After restart, return here for any separate card-free change. Restore the original charger mode before withdrawing permissions.')+
       actions(go(4,'Checks'),go(6,'Pair in Home →','primary'))
   }
+  function matterPanel(){
+    const on=s.hostMatterOutlet===true
+    const canChange=on||(s.configured&&s.aligned&&s.child&&s.mode==='manual'&&s.hostMode==='manual')
+    return box(`<div class="kicker">Optional · Homebridge 2</div><h3>Matter outlet</h3>
+      <p>Pair the same charger with a Matter controller. Paired users and automations can request Start and Stop. Pairing both outlets in Apple Home can create duplicate tiles.</p>
+      <p>Keep Apple Home (HAP) enabled for your existing pairing. In <strong>Child Bridge Config</strong>, enable Matter separately and use its own pairing code.</p>
+      <p>Power needs separate approval in <strong>Checks → Live monitoring</strong> and a compatible controller. The outlet setting alone leaves charger reporting unchanged.</p>
+      <p><strong>Plugin outlet · ${on?'On':'Off'}</strong> &nbsp; Child bridge Matter · ${s.childMatter?'Configured':'Off'}</p>
+      ${canChange?tick('matter','Expose this charger as a Matter outlet.',on)+
+        actions(button('stage-matter','Review Matter setting','',true)):
+        msg('Enable Home control on a dedicated child bridge to add the Matter outlet.')}`)
+  }
   function home(){
     return heading('Pair with Apple Home','Keep an existing pairing. Add the dedicated child only once.')+
       box(`<ol><li>After saving, choose <strong>Plugin Actions → Set Up Child Bridge</strong> if needed. Enable <strong>Use Child Bridge</strong>, save and restart the parent once.</li>
@@ -365,6 +532,7 @@
       msg(s.mode==='manual'&&s.aligned&&s.child?(problem(s)||'Test only when immediate charging is acceptable. Check the vehicle before each tap.'):'Controls are not ready. Finish inspection, enable access and save the matching configuration first.','attention')+
       box(`<h3>Confirm the first session</h3><p>When ready, plug in and check the car. A card-free session may open automatically. If none opens and Checks shows Start available, tap On once. Verify power in the car. When Stop is available, tap Off once and confirm delivery stops.</p>
       <p><strong>On</strong> can mean the car is waiting. <strong>In Use</strong> follows a fresh Charging report. A failed tap may still complete. Use the vehicle controls if needed.</p>`)+
+      matterPanel()+
       actions(go(5,'Access'),go(4,'View live checks','primary'))
   }
   function help(){
@@ -372,7 +540,7 @@
       <p>Check the vehicle first. If a session is uncertain, stop from the vehicle and verify that power delivery has stopped. Keep the car unplugged during setup.</p>
       ${box(`<h3>No Response or a lost connection</h3><p>Review Checks. The bridge needs a fresh matching meter report to recover a known session. It never repeats a command. A missing reading can leave Stop unavailable.</p>`)}
       ${box(`<h3>Credentials and network</h3><p>Verify the bridge IP, port and final slash, then check the separate identity. If the IP changed, restore the original address before reconnecting. For a lost password or expiring certificate, use Security to replace both credentials and update the app.</p>`)}
-      ${box(`<h3>Return to the original setup</h3><ol><li>While connected, restore the original wallbox mode in Access. Verify each change, reconnecting between steps.</li><li>Restore previous OCPP and authorization settings in Teltonika. Check ordinary charging separately.</li><li>Stage Off, save and restart only the child. Off does not stop a session or undo wallbox settings.</li></ol>`)}
+      ${box(`<h3>Return to the original setup</h3><ol><li>If you enabled live monitoring, restore original reporting in Checks → Live monitoring while the charger is connected.</li><li>Restore the original wallbox mode in Access. Verify each change, reconnecting between steps.</li><li>Restore previous OCPP and authorization settings in Teltonika. Check ordinary charging separately.</li><li>Stage Off, save and restart only the child. Off does not stop a session or undo wallbox settings.</li></ol>`)}
       ${tick('off','I have checked the car and restored the station settings.')}
       ${actions(go(s?.configured?4:0,'Back'),button('stage-off','Stage Off','danger'))}`
   }
@@ -388,19 +556,22 @@
   }
   function draw(n=screen,keep=false) {
     clearTimeout(refresh)
+    clearTimeout(expiry)
+    expiredAt=null
     const diagnostics=n===4&&$('offline')?.open
     if(!keep)note()
     screen=n
     const header=$('connection')
-    const connected=s.live?.authenticated&&s.live.identified
-    header.textContent=n===7?'Simulation':connected?'Connected':s.configured?'Setup saved':'Local setup'
+    const connected=n===9?available(s.live,Date.now()):s.live?.authenticated&&s.live.identified
+    header.textContent=n===7?'Simulation':connected?'Connected':n===9?'Offline':s.configured?'Setup saved':'Local setup'
     header.className='pill'+(connected&&n!==7?' ok':'')
-    $('nav').innerHTML=steps.map((label,i)=>button('step-'+i,label,i===n?'here':'',
+    $('nav').innerHTML=steps.map((label,i)=>button('step-'+i,label,i===(n===9?4:n)?'here':'',
       (!s.configured&&i>2)||(i===2&&!s.configured&&!draft.serial))).join('')
     $('nav').querySelector('.here')?.setAttribute('aria-current','step')
-    view.innerHTML=[welcome,bridge,security,phone,checks,access,home,demo,help][n]()
+    view.innerHTML=[welcome,bridge,security,phone,checks,access,home,demo,help,monitor][n]()
     if(diagnostics)$('offline').open=true
-    if(n===4)refresh=setTimeout(poll,5000)
+    if(n===9)scheduleExpiry()
+    if(n===4||n===9)refresh=setTimeout(poll,5000)
     if(!keep){
       const h=view.querySelector('h2,h1')
       if(h){h.tabIndex=-1;h.focus({preventScroll:true})}
@@ -410,13 +581,54 @@
   function checkRevision(next){
     if(next.revision!==s.revision || next.hostRevision!==s.hostRevision)failure('STALE')
   }
+  // Expire the display independently of /state. A stalled request must not
+  // keep an old sample green while the host is waiting for its timeout.
+  function scheduleExpiry(){
+    clearTimeout(expiry)
+    const now=Date.now(),l=s.live
+    if(!available(l,now))return
+    const sample=l.meter?.at
+    const deadline=Number.isSafeInteger(sample)&&now-sample<meterLifetime?
+      Math.min(l.at+15001,sample+meterLifetime):l.at+15001
+    expiry=setTimeout(()=>{
+      if(screen===9&&!staged&&!locked)updateMonitor(s)
+    },Math.max(1,deadline-now))
+  }
+  function updateMonitor(next){
+    const before=s.live
+    const changed=before?.meterRevision!==next.live?.meterRevision||before?.monitoring!==next.live?.monitoring
+    // /state removes expired samples. Keep just their time while watching
+    // the same connection and session, never a previous measurement.
+    const priorAt=before?.meter?.at??expiredAt
+    expiredAt=!changed&&before?.session&&next.live?.session&&!next.live.uncertain&&
+      before.connector===next.live.connector&&!next.live.meter&&Number.isSafeInteger(priorAt)&&
+      Date.now()-priorAt>=meterLifetime?priorAt:null
+    s=next
+    $('meter-body').innerHTML=monitorBody()
+    const nextMarkup=reporting()
+    // Preserve focus while the same choice is still being reviewed. Any
+    // changed approval context clears the checkbox, including a reconnect.
+    if(changed||settingsMarkup!==nextMarkup){
+      const open=$('reporting').open
+      settingsMarkup=nextMarkup
+      $('meter-settings').innerHTML=nextMarkup
+      $('reporting').open=open
+    }
+    const online=available(s.live,Date.now())
+    $('connection').className='pill'+(online?' ok':'')
+    $('connection').textContent=online?'Connected':'Offline'
+    scheduleExpiry()
+    host.fixScrollHeight?.()
+  }
   async function poll(){
-    if(busy||polling||locked||staged||screen!==4)return
+    if(busy||polling||locked||staged||![4,9].includes(screen))return
+    const page=screen,prior=s
     polling=true
     try {
       const next=await request('state')
-      if(screen!==4||busy||staged)return
+      if(screen!==page||s!==prior||busy||staged)return
       checkRevision(next)
+      if(page===9)return updateMonitor(next)
       s=next
       if(!view.contains(document.activeElement)||document.activeElement.tagName!=='INPUT'){
         const focused=document.activeElement?.dataset?.action
@@ -424,8 +636,18 @@
         draw(4,true)
         if(approved&&$('reactivate'))$('reactivate').checked=true
         if(focused)view.querySelector('[data-action="'+focused+'"]')?.focus({preventScroll:true})
-      } else refresh=setTimeout(poll,5000)
-    } catch(e){showError(e)} finally {polling=false}
+      }
+    } catch(e){
+      if(screen!==page||s!==prior||busy||staged)return
+      if(page===9)updateMonitor({...s,live:null})
+      showError(e)
+    } finally {
+      polling=false
+      if([4,9].includes(screen)&&!busy&&!locked&&!staged){
+        clearTimeout(refresh)
+        refresh=setTimeout(poll,5000)
+      }
+    }
   }
   async function recheck() {
     if(staged)failure('SAVING')
@@ -434,9 +656,10 @@
     if(JSON.stringify(original)!==JSON.stringify(next))failure('STALE')
     await request('validate')
   }
-  async function stage(mode,confirmed=false) {
+  async function stage(mode,confirmed=false,matter) {
     await recheck()
-    staged=build(original,s,mode,name,confirmed||yes('reactivate'))
+    staged=matter===undefined?build(original,s,mode,name,confirmed||yes('reactivate')):
+      buildMatter(original,s,matter)
     clearTimeout(refresh)
     $('connection').textContent='Review'
     $('connection').className='pill'
@@ -444,8 +667,10 @@
     document.querySelector('#tc footer button').hidden=true
     view.innerHTML=`<div class="kicker">Review changes</div><h2>Save to Homebridge</h2>
       <p class="hint">Use only this editor until the save finishes. The outer Save button stays disabled.</p>
-      ${box('<h3>'+html(staged[0].name)+'</h3><p>Connection · '+html(mode)+'</p><small>'+
-        (s.child?'Keep the existing child bridge and its pairing.':'Set up a dedicated child after saving.')+'</small>','panel')}
+      ${box('<h3>'+html(staged[0].name||'EV Charger')+'</h3><p>Connection · '+html(mode)+'</p>'+
+        (matter!==undefined||staged[0].matterOutlet?'<p>Matter outlet · '+(staged[0].matterOutlet?'On':'Off')+'</p>':'')+
+        '<small>'+(s.child?'Keep the existing child bridge and its pairing.':'Set up a dedicated child after saving.')+'</small>','panel')}
+      ${matter?msg('Paired Matter users and automations can request Start and Stop. Pair Matter separately. Existing Apple Home (HAP) and charger reporting settings stay unchanged.'):''}
       ${msg('Going back discards this review. Credentials, permissions and wallbox requests already applied remain in place.','attention')}
       ${secret?tick('stored','I saved the one-time password. Go back to copy it if needed.'):''}
       ${actions(button('back-review','Back'),button('commit','Save to Homebridge','primary'))}`
@@ -455,12 +680,13 @@
   async function commit(){
     if(locked||!staged)failure('LOCKED')
     if($('stored')&&!yes('stored'))return note(secret?'Store the password before saving. Use Back to see it.':'If the password was lost, go back and replace it in Security.',true)
-    const mode=staged[0].mode
+    const mode=staged[0].mode??'off',matterChanged=staged[0].matterOutlet!==original[0]?.matterOutlet
     try{
       await saveReviewed(host,original,staged,()=>request('validate'),async()=>{
         const after=await request('state')
         if(after.protectedRevision!==s.protectedRevision||after.child!==s.child||after.hostMode!==mode||
-            after.revision!==s.revision||(['manual','inspect'].includes(mode)&&!after.aligned))failure('STALE')
+            after.revision!==s.revision||(matterChanged?after.aligned!==s.aligned:
+              ['manual','inspect'].includes(mode)&&!after.aligned))failure('STALE')
         await checkHostSnapshot([{...staged[0],platform:'TeltoCharge'}],after)
       })
     }catch(e){
@@ -479,6 +705,7 @@
         s.child?'Select Restart Child Bridge for TeltoCharge. Reopen Plugin Config to check its status.':
         'Choose Plugin Actions → Set Up Child Bridge. Enable Use Child Bridge, keep Apple Home (HAP) enabled and save. Restart the parent once. This briefly interrupts other bridges.'}</p>
       ${mode==='demo'&&!s.child?msg('After restart, open Plugin Actions → Child Bridge Config and scan the child QR code in Apple Home.') : ''}
+      ${matterChanged&&staged[0].matterOutlet?msg('Keep Apple Home (HAP) enabled. In Child Bridge Config, enable Matter and pair with its separate code. Check the car before using the outlet.') : ''}
       ${mode==='inspect'?msg('Keep the car unplugged. Reopen Checks and confirm the listener before connecting the phone.','attention'):''}`
     host.fixScrollHeight?.()
   }
@@ -505,11 +732,11 @@
       return draw(screen)
     }
     if(staged)failure('SAVING')
-    if(action.startsWith('step-')||action==='demo'||action==='help'){
+    if(action.startsWith('step-')||action==='demo'||action==='help'||action==='monitor'){
       remember()
-      let n=action==='demo'?7:action==='help'?8:Number(action.slice(5))
+      let n=action==='demo'?7:action==='help'?8:action==='monitor'?9:Number(action.slice(5))
       if(n===2&&!s.configured)details()
-      if((n===4||n===5||n===6)&&!locked){
+      if([4,5,6,9].includes(n)&&!locked){
         const next=await request('state')
         checkRevision(next)
         s=next
@@ -555,10 +782,31 @@
       return
     }
     if(action==='refresh'){
+      if(locked)failure('LOCKED')
       const next=await request('state')
       checkRevision(next)
+      if(screen===9)return updateMonitor(next)
       s=next
       return draw(4)
+    }
+    if(action==='meter-enable'||action==='meter-restore'){
+      const op=action.slice(6),meterRevision=s.live?.meterRevision
+      if(screen!==9||!yes(action))failure('CONSENT')
+      if(!meterAccess(s)[op])failure('METER')
+      $(action).checked=false
+      await recheck()
+      if(meterRevision!==s.live?.meterRevision||!meterAccess(s)[op])failure('METER')
+      const next=await request('meter',{action:op,meterRevision,confirm:true})
+      checkRevision(next)
+      s=next
+      draw(9)
+      $('reporting').open=true
+      note('Request sent. Check Reporting settings for the verified result before making another change.')
+      return
+    }
+    if(action==='stage-matter'){
+      if(screen!==6||!$('matter'))failure('CONSENT')
+      return stage(s.hostMode,false,yes('matter'))
     }
     if(action==='stage-off'&&!yes('off'))failure('CONSENT')
     if(action.startsWith('stage-')){
@@ -619,6 +867,11 @@
     }
   }
   $('view').addEventListener('change',event=>{
+    if(event.target===$('meter-enable')&&$('meter-restore'))$('meter-restore').checked=false
+    if(event.target===$('meter-restore')&&$('meter-enable'))$('meter-enable').checked=false
+    if(event.target===$('matter')){
+      view.querySelector('[data-action="stage-matter"]').disabled=yes('matter')===s.hostMatterOutlet
+    }
     if(event.target===$('home')&&!yes('home')){
       for(const id of ['card','waiting']) if($(id))$(id).checked=false
     }
@@ -633,11 +886,14 @@
     clearTimeout(refresh)
     view.setAttribute('aria-busy','true')
     try{await handle(button.dataset.action)}
-    catch(e){showError(e)}
+    catch(e){
+      showError(e)
+      if(screen===9&&!staged&&(locked||button.dataset.action==='refresh'))updateMonitor({...s,live:null})
+    }
     finally{
       busy=false
       view.removeAttribute('aria-busy')
-      if(screen===4&&!locked&&!staged){clearTimeout(refresh);refresh=setTimeout(poll,5000)}
+      if([4,9].includes(screen)&&!locked&&!staged){clearTimeout(refresh);refresh=setTimeout(poll,5000)}
       if(!$('note').hidden)$('note').scrollIntoView({block:'nearest'})
     }
   })
@@ -650,7 +906,7 @@
       <p class="hint">Try the outlet with a virtual car in an isolated test bridge.</p>
       ${msg('HOOBS is unsupported. Version 5.1.8 is outside the required range. The 5.1.17 checks used a simulated hub. Keep real chargers on Homebridge.','attention')}
       ${box('<h3>1 · Try a virtual car</h3><p>From the plugin folder, run the guide in a private terminal and choose <b>demo</b>.</p><div class="copyLine"><code>node tools/hoobs-setup.cjs</code></div><small>The terminal demo uses no charger, port or saved profile.</small>','panel')}
-      ${box('<h3>2 · Show the outlet</h3><p>Choose <b>Connection → demo</b> and name the outlet. Wait at least one second after your last edit. Check the mode below, save, then reopen the form to confirm all four fields.</p>'+
+      ${box('<h3>2 · Show the outlet</h3><p>Choose <b>Connection → demo</b> and name the outlet. Wait at least one second after your last edit. Check the mode below, save, then reopen the form to check the values. Leave Matter off if shown.</p>'+
         '<p><strong id="tc-form-mode" role="status">Waiting for the bridge form.</strong></p>'+
         actions(button('hoobs-form','Show bridge fields →','primary')))}
       ${msg('If no form appears, open the plugin’s advanced settings and set mode to demo. See docs/HOOBS.md in the package.')}
@@ -686,6 +942,6 @@
       view.innerHTML='<p>Close this window and check the Homebridge UI service. Existing settings have been preserved.</p>'
     }finally{host.hideSpinner?.()}
   }
-  window.addEventListener('pagehide',()=>{clearTimeout(refresh);erase();draft.serial=''})
+  window.addEventListener('pagehide',()=>{clearTimeout(refresh);clearTimeout(expiry);erase();draft.serial=''})
   host.addEventListener('ready',start,{once:true})
 })()

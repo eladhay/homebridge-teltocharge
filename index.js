@@ -1,5 +1,6 @@
 'use strict'
 const {openServer,readBinding}=require('./lib/server')
+const {createMatter,deactivateMatter}=require('./lib/matter')
 const {simulate}=require('./lib/simulator')
 const {createHash}=require('node:crypto')
 const ID='homebridge-teltocharge'
@@ -38,21 +39,32 @@ module.exports=function register(api) {
       this.log=log
       this.config=config
       this.cached=[]
+      this.cachedMatter=[]
       api.once('shutdown',()=>{
         this.stopped=true
         clearInterval(this.demoPulse)
+        this.matter?.close()
         this.connection?.close()
         if (this.device) disable(this.device)
       })
       api.once('didFinishLaunching',()=>{
         if (this.stopped) return
-        try { this.launch() }
+        try {
+          this.launch()
+          if(!this.matter) void deactivateMatter(api,this.cachedMatter,this.log)
+        }
         catch {
+          this.matter?.close()
+          void deactivateMatter(api,this.cachedMatter,this.log)
           this.connection?.close()
           if (this.device) disable(this.device)
           log.error('TeltoCharge inactive. Check the mode, private binding, permissions and TLS files.')
         }
       })
+    }
+
+    configureMatterAccessory(accessory) {
+      this.cachedMatter.push(accessory)
     }
 
     configureAccessory(accessory) {
@@ -92,7 +104,9 @@ module.exports=function register(api) {
         this.demoPulse.unref()
         this.log.info('EV Charger Demo uses a virtual car. No listener is running.')
       } else {
-        const connection=this.connection=openServer(binding,refresh,this.log)
+        const connection=this.connection=openServer(binding,refresh,this.log,(state,meter)=>{
+          this.matter?.update(state,meter)
+        })
         // Older hosts finish adding cached accessories after configureAccessory.
         // Retire only our simulator, after both registration and a successful bind.
         connection.ready.then(()=>{
@@ -106,7 +120,7 @@ module.exports=function register(api) {
           } catch {
             this.log.warn('Demo outlet removal failed. The real outlet is still enabled. Check the cache on the next restart.')
           }
-        },()=>disable(a))
+        },()=>{this.matter?.close();disable(a)})
         if (config.mode==='inspect') this.log.warn('Inspection only. Authorizations are denied. Keep the car unplugged.')
       }
       const station=this.connection.station
@@ -148,6 +162,13 @@ module.exports=function register(api) {
       if (!cached) api.registerPlatformAccessories(ID,ALIAS,[a])
       else api.updatePlatformAccessories([a])
       this.registered=true
+      // Opting in cannot change the existing HAP UUID, cache or permissions.
+      if(config.mode==='manual' && config.matterOutlet===true){
+        try {
+          this.matter=createMatter({api,log:this.log,config,station,uid,name,cached:this.cachedMatter,homeValue})
+          this.matter.update(station.read(),null)
+        }catch{this.log.warn('Matter unavailable. Check the child bridge configuration.')}
+      }
     }
   }
   api.registerPlatform(ID,ALIAS,Platform)

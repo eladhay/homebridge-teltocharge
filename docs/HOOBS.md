@@ -23,7 +23,7 @@ Choose `demo` to simulate waiting, charging, Stop and Start. It opens no port an
 
 The screenshot uses sample data. The 5.1.8 Mac client and server components restored the accessory name, mode, address and port after a simulated save. When catalog details were missing, the settings form could fail to open. The 5.1.17 editor opened the guide without requesting private settings. **Show bridge fields** asks the host to display its form. The page itself cannot provision a station, save settings or read credentials.
 
-**Wait before saving.** The Mac client collects edits for 250 milliseconds. In the lab an immediate save kept the previous values. In a simulated client, select **demo**, wait at least a second and check **Form reports demo** if shown. This message describes the form in memory. Save, reopen and check all four fields, including the exact port. The client may use a slider.
+**Wait before saving.** The Mac client collects edits for 250 milliseconds. In the lab an immediate save kept the previous values. In a simulated client, select **demo**, wait at least a second and check **Form reports demo** if shown. This message describes the form in memory. Save, reopen and check the name, mode, address and exact port. Leave Matter off if shown. The client may use a slider.
 
 ## Prepare a dedicated bridge
 
@@ -54,7 +54,7 @@ Use only a simulated station and disposable credentials. The terminal guide cann
 
 ## Enable control or recover
 
-These terminal checks apply only to the isolated simulator. Verify the four fields, restart the test bridge and check `status` after a profile edit, even if the form is unchanged.
+These terminal checks apply only to the isolated simulator. Verify the bridge fields, restart the test bridge and check `status` after a profile edit, even if the form is unchanged.
 
 - `manual` requires consent for Home control. `card` also requires a verified mode and an empty local tag list. This permission can let anyone at a real cable charge. Never grant it as a workaround for a failed test.
 - Grants and mode changes need fresh bridge and connector reports within 15 seconds. Read-only offline authorization settings cannot predict behavior during an outage.

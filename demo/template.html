@@ -48,6 +48,14 @@ button[aria-pressed=true]{background:#d7f4e9;color:#0f5949;border-color:#42a888}
 .row b{color:#132e36;font-weight:620}
 b[data-on=true]{color:#006c50}
 #count{font-variant-numeric:tabular-nums}
+.meter{margin-top:18px}
+.meter .line{flex-wrap:wrap}
+.meter dl{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px;margin:16px 0 0}
+.meter dl div{background:#eef5f3;border-radius:14px;padding:13px 12px}
+.meter dt{font-size:13px;color:#425c5f}
+.meter dd{margin:4px 0 0;font-size:18px;font-weight:640;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.meter dd#watts{color:#006c50}
+@media(max-width:960px){.meter dl{grid-template-columns:repeat(3,minmax(0,1fr))}}
 footer{font-size:13px;color:#506467;margin-top:17px;padding:0 4px}
 #reset{font-size:14px;padding:5px 0 5px 10px;white-space:nowrap;color:#11685c;background:transparent;min-height:34px}
 @media(max-width:740px){
@@ -58,6 +66,7 @@ footer{font-size:13px;color:#506467;margin-top:17px;padding:0 4px}
  .device p{min-height:0;font-size:14px}.brand{font-size:18px;gap:8px}.mark{width:32px;height:32px;border-radius:11px}
  #action{height:48px;margin-top:16px} .op p{font-size:14px}.badge{font-size:12px}
  .choices{margin:15px 0 20px} .choices button{font-size:14px}
+ .meter{margin-top:13px}.meter dl{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 </style>
 </head>
@@ -117,6 +126,18 @@ footer{font-size:13px;color:#506467;margin-top:17px;padding:0 4px}
  </div>
 </section>
 </div>
+<section class="panel op meter">
+ <div class="line"><h2>Live monitoring</h2><span class="badge" id="sample" role="status"></span></div>
+ <p>Sample readings only. The energy register shows the charger’s total. A dash means the reading is unavailable.</p>
+ <dl>
+  <div><dt>Power</dt><dd id="watts"></dd></div>
+  <div><dt>Energy register</dt><dd id="energy"></dd></div>
+  <div><dt>Current drawn</dt><dd id="amps"></dd></div>
+  <div><dt>Current offered</dt><dd id="offered"></dd></div>
+  <div><dt>Voltage</dt><dd id="volts"></dd></div>
+  <div><dt>Temperature</dt><dd id="degrees"></dd></div>
+ </dl>
+</section>
 <footer><span>Sample data only. This demo cannot reach your charger.</span><button id="reset">Reset demo</button></footer>
 </main>
 <script>
@@ -134,8 +155,17 @@ const display={
   Faulted:['Charger fault','Session controls are unavailable until the charger reports a healthy state.']
 }
 let sim
+function sampleReadings(status) {
+  const sample={
+    Charging:['Charging · 1:00 AM','7.36 kW','1,028.45 kWh','32 A','32 A','230 V','31.5 °C'],
+    SuspendedEV:['Paused · 12:59 AM','0 W','1,028.45 kWh','0 A','32 A','230 V','24 °C']
+  }[status]||[status==='Unknown'?'Offline':'No readings']
+  const fields=['sample','watts','energy','amps','offered','volts','degrees']
+  fields.forEach((field,i)=>{el(field).textContent=sample[i]??'—'})
+}
 function render(state) {
   const [title,detail]=display[state.status]||display.Unknown
+  sampleReadings(state.status)
   el('device').dataset.state=state.status
   el('title').textContent=title
   el('detail').textContent=detail

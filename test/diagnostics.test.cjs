@@ -146,7 +146,7 @@ function fixture() {
   let ms=0
   const station={verified:false,clock:()=>ms,now:()=>base+ms,read:()=>({status:station.last?.status??'Unknown'})}
   const poll=diagnostics({readOfflineSettings:true},station,frame=>frames.push(frame))
-  const tick=n=>{ms+=n;poll.tick({})}
+  const tick=(n,options={})=>{ms+=n;poll.tick(options)}
   const boot=()=>{station.verified=true;poll.boot()}
   return {station,poll,frames,tick,boot}
 }
@@ -268,4 +268,16 @@ test('A repeated whole-second tie gets a second bounded refresh before insertion
   station.needsStatusRefresh=true
   for(let n=0;n<12;n++)tick(1000)
   assert.equal(frames.filter(f=>f[3].requestedMessage==='StatusNotification').length,2)
+})
+
+test('A slow meter setting defers the offline read while preserving urgent status requests',()=>{
+  const {station,frames,tick,boot}=fixture()
+  station.last={at:0,timestamp:base,status:'Preparing'}
+  boot()
+  tick(4500,{meterBusy:true})
+  assert.equal(frames.length,0)
+  tick(1,{meterBusy:true,stopped:true})
+  assert.equal(frames[0][3].requestedMessage,'StatusNotification')
+  tick(1)
+  assert.equal(frames[1][2],'GetConfiguration')
 })
