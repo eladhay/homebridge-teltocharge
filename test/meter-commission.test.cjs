@@ -296,12 +296,14 @@ for(const reason of ['revoked','removed','restore','conflict','unsupported','new
 }
 
 test('Checks receives only the two fixed unconfirmed command names, including while disconnected',t=>{
+  // A timestamp or opaque revision can contain 888 without exposing a command ID.
+  t.mock.method(Date,'now',()=>1_800_000_000_888)
   const {report,state}=fixture(t)
-  for(const unconfirmed of ['start','stop','other',{id:888},'<b>start</b>']){
+  for(const unconfirmed of ['start','stop','other',{id:888},{id:'private-command-id'},'<b>start</b>']){
     report({unconfirmed,identified:false,authenticated:false,session:false,error:'disconnected'})
     const live=state().live
     assert.equal(live.unconfirmed,['start','stop'].includes(unconfirmed)?unconfirmed:undefined)
-    assert.doesNotMatch(JSON.stringify(live),/888|<b>/)
+    assert.doesNotMatch(JSON.stringify(live),/\b888\b|private-command-id|<b>/)
   }
 })
 
