@@ -22,7 +22,7 @@ function fixture(t,options={},store={guard:null}) {
     reportNativeMode:snapshot=>modes.push(snapshot),...options}
   const station=new Station({...binding,serial:'TEST',clock:()=>ms,now:()=>1800000000000+ms,
     makeTag:()=>'MANUAL',makeTransaction:()=>++tx})
-  const native=nativeMode(binding,station,send,{info:log,warn:log})
+  const native=nativeMode(binding,station,send,{debug:log,info:log,warn:log})
   const down=()=>{native.down();station.detach()}
   t.after(down)
   function route(frame) {
@@ -532,5 +532,136 @@ test('Early Default ID permission needs current idle evidence and cannot start a
     assert.equal(f.station.transaction,null)
     assert.equal(f.station.read().canStop,false)
     assert.ok(f.actions().every(name=>name==='GetConfiguration'))
+  }
+})
+
+// The wallbox can wait for Authorize.conf before reporting Preparing.
+// Drive the low-priority read separately so the prefetch and the on-demand
+// path see exactly the same dated cable report and response delay.
+function idleAfterStop(t,options={}) {
+  const f=fixture(t,options)
+  const report=(status,timestamp=f.station.iso())=>f.call('StatusNotification',
+    {connectorId:1,status,errorCode:'NoError',timestamp})
+  f.tick();f.answer(read('2'))
+  report('Preparing')
+  f.start('previous')
+  f.tick()
+  f.call('StopTransaction',{transactionId:f.result('previous')[2].transactionId,
+    meterStop:11,timestamp:f.station.iso()})
+  report('Finishing')
+  f.tick(40000)
+  const at=f.station.iso()
+  f.tick(2310)
+  report('Available',at)
+  return {...f,report}
+}
+
+test('A slow mode read after long idle finishes before an early card-free request without clearing Stop',t=>{
+  const f=idleAfterStop(t)
+  const stopped=f.station.plugStoppedAt
+  assert.ok(stopped)
+  f.tick(690)
+  f.native.refreshIdle()
+  assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+  assert.deepEqual(f.frames.at(-1)[3],{key:[key]})
+  f.tick(6090);f.answer(read('2'))
+  f.tick(1420)
+  f.auth()
+  assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+  assert.equal(f.station.plugStoppedAt,stopped)
+  assert.equal(f.station.transaction,null)
+  assert.equal(f.station.read().canStart,false)
+  f.start()
+  assert.equal(f.result('tx'),undefined)
+  f.tick(200);f.report('Preparing')
+  assert.equal(f.result('tx')[2].idTagInfo.status,'Accepted')
+  assert.equal(f.station.read().canStop,true)
+  assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+})
+
+test('Read-ahead never extends the 15 second idle proof or the 12 second hold',t=>{
+  for(const delay of [4490,4491,6090]){
+    const f=idleAfterStop(t)
+    f.tick(8200);f.auth()
+    f.tick(delay);f.answer(read('2'))
+    if(delay===4490)assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+    else{
+      assert.equal(f.result('auth'),undefined)
+      f.tick(12000-delay)
+      assert.equal(f.result('auth')[0],4)
+    }
+    assert.equal(f.station.transaction,null)
+  }
+})
+
+test('Idle refreshes are spaced, single-flight and cannot arm a native change',t=>{
+  const f=fixture(t,{nextNativeMode:()=>null})
+  const idle=()=>f.call('StatusNotification',{connectorId:1,status:'Available',
+    errorCode:'NoError',timestamp:f.station.iso()})
+  f.tick();f.answer(read('2',true))
+  f.tick(17999);idle();f.native.refreshIdle()
+  assert.equal(f.actions().length,1)
+  f.tick(1);f.native.refreshIdle()
+  assert.equal(f.station.defaultIdCurrent(),true)
+  assert.equal(f.station.changingMode,false)
+  f.tick(2000);f.native.refreshIdle()
+  f.auth()
+  assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+  f.answer(read('0'))
+  f.tick(20000);idle();f.native.refreshIdle()
+  assert.equal(f.station.nativePlug,false)
+  assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+})
+
+test('No idle prefetch across conflicting evidence, a stalled transport or expired consent',t=>{
+  for(const reason of ['stale','detached','no date','fault','transport','binding','staged','plugged','held']){
+    let current=true,staged=false
+    const f=idleAfterStop(t,{bindingCurrent:()=>current,hasNativeRequest:()=>staged})
+    if(reason==='stale')f.tick(12691)
+    if(reason==='detached')f.down()
+    if(reason==='no date')f.status('Available')
+    if(reason==='fault')f.report('Faulted')
+    if(reason==='transport')f.station.suspendWrites()
+    if(reason==='binding')current=false
+    if(reason==='staged')staged=true
+    if(reason==='plugged')f.report('Preparing')
+    if(reason==='held')f.station.hold=true
+    f.native.refreshIdle()
+    assert.deepEqual(f.actions(),['GetConfiguration'],reason)
+  }
+})
+
+test('Losing a background read cannot renew mode or displace the next on-demand check',t=>{
+  const f=idleAfterStop(t)
+  f.native.refreshIdle()
+  const old=f.frames.at(-1)[1]
+  f.tick(12000)
+  f.report('Available')
+  f.native.refreshIdle()
+  assert.equal(f.station.defaultIdCurrent(),false)
+  assert.equal(f.actions().length,2)
+  f.auth()
+  assert.equal(f.actions().length,3)
+  f.route([3,old,read('2')])
+  assert.equal(f.result('auth'),undefined)
+  f.answer(read('2'))
+  assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+  assert.equal(f.station.transaction,null)
+})
+
+test('An arrival joins an unfinished idle read without refreshing the old idle proof',t=>{
+  for(const result of ['valid','expired','withdrawn','unplugged']){
+    const f=idleAfterStop(t)
+    f.tick(5900);f.native.refreshIdle()
+    f.tick(2300);f.auth()
+    assert.equal(f.result('auth'),undefined)
+    assert.equal(f.actions().length,2)
+    if(result==='unplugged')f.report('Available')
+    f.tick(result==='expired'?6090:4000)
+    f.answer(read(result==='withdrawn'?'0':'2'))
+    f.tick(13000)
+    assert.equal(f.result('auth')?.[2]?.idTagInfo?.status==='Accepted',result==='valid',result)
+    assert.equal(f.station.transaction,null)
+    assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
   }
 })

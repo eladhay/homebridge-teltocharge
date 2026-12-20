@@ -3,15 +3,16 @@ const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {distribution}=require('../tools/distribution.cjs')
 const current=require('../package.json')
-const preview={...current,version:'0.2.0-preview.1',private:true}
+const preview={...current,version:'0.2.1-preview.1',private:true}
 delete preview.publishConfig
-const release={...preview,version:'0.2.0',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
+const release={...preview,version:'0.2.1',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
 delete release.private
 
 test('Preview archives stay private and require an explicit reviewed version transition',()=>{
   assert.equal(distribution(preview),'preview')
   assert.equal(distribution(release),'release')
   assert.equal(distribution(current),'release')
+  for (const version of ['0.2.0','0.2.2','0.2.1-preview.13']) assert.throws(()=>distribution({...release,version}))
   for(const manifest of [{...preview,private:false},{...preview,private:undefined},{...preview,version:'0.1.0'},
     {...preview,publishConfig:release.publishConfig},{...release,version:'0.1.0'},
     {...release,version:'0.1.2'},{...release,version:'0.1.0-beta'},

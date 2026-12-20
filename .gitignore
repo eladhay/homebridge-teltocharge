@@ -27,6 +27,7 @@ coverage/
 live.json
 native-*.json
 session.json
+history.json
 original-mode.json
 try-default-id.json
 enable-no-auth.json

@@ -15,7 +15,7 @@ async function runtime(root=process.env.TELTO_PACKAGE || join(__dirname,'..')) {
   const api=new HomebridgeAPI()
   const accessories=[], messages=[]
   let Platform
-  const log={info:m=>messages.push(m),warn:m=>messages.push(m),error:m=>messages.push(m)}
+  const log={debug:m=>messages.push(m),info:m=>messages.push(m),warn:m=>messages.push(m),error:m=>messages.push(m)}
   api.on('registerPlatformAccessories',items=>accessories.push(...items))
   api.on('registerPlatform',(name,type)=>{assert.equal(name,'TeltoCharge'); Platform=type})
   if (process.env.TELTO_PACKAGE) {

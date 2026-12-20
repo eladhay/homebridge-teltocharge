@@ -60,6 +60,40 @@ test('Home distinguishes a paused car from an unmatched session after reconnect'
   assert.deepEqual(await tile.read(),[false,false])
 })
 
+test('Post-Stop mismatch needs independent evidence to display Off and never enables a write',async t=>{
+  const host=await offlineHost()
+  t.after(host.close)
+  host.api.user={storagePath:()=>__dirname}
+  let ms=0,seq=0
+  const fixture={serial:'LAB',manual:true,plugAndCharge:true,makeTransaction:()=>77,
+    now:()=>Date.UTC(2026,10,1)+ms,clock:()=>ms}
+  const {station}=host.launch({mode:'manual',fixture}).connection
+  const tile=host.home(host.accessories[0]),sent=[]
+  station.attach(frame=>sent.push(frame))
+  const call=(action,data)=>station.receive([2,String(++seq),action,data])[2]
+  const status=status=>call('StatusNotification',{connectorId:1,status,errorCode:'NoError',timestamp:station.iso()})
+  const meter=()=>call('MeterValues',{connectorId:1,transactionId:77,
+    meterValue:[{timestamp:station.iso(),sampledValue:[{measurand:'Power.Active.Import',value:'0',unit:'W'}]}]})
+  call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',chargePointSerialNumber:'LAB'})
+  ms+=1000;status('Preparing')
+  call('StartTransaction',{connectorId:1,idTag:'LAB',timestamp:station.iso(),meterStart:1})
+  ms+=1000;status('SuspendedEV')
+  assert.deepEqual(await tile.read(),[true,false])
+  ms+=1000;call('StopTransaction',{transactionId:77,meterStop:2,timestamp:station.iso()})
+  ms+=1000;status('SuspendedEVSE')
+  ms+=1000;meter()
+  await assert.rejects(tile.on.handleGetRequest(),code=>code===host.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+  ms+=1000;status('SuspendedEVSE')
+  ms+=15000;meter()
+  assert.deepEqual(await tile.read(),[false,false])
+  for(const value of [false,true])await assert.rejects(tile.write(value,{isAuthenticated:()=>true}))
+  await turn()
+  assert.deepEqual(await tile.read(),[false,false])
+  assert.deepEqual(sent,[])
+  ms+=46000;station.tick()
+  await assert.rejects(tile.on.handleGetRequest(),code=>code===host.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+})
+
 test('HAP dispatcher checks each connection and waits for confirmed charger state',async t=>{
   let ms=0, seq=0, iid=1, saved=null
   const sent=[]

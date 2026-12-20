@@ -5,7 +5,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**0.2.0** · [Live monitoring and Matter](docs/MONITORING.md) · [Release notes](https://github.com/eladhay/homebridge-teltocharge/releases/tag/v0.2.0) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
+[**0.2.1**](https://github.com/eladhay/homebridge-teltocharge/releases/tag/v0.2.1) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [Changes](CHANGELOG.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
 
 Already using the HomeKit outlet? Keep your pairing. **Live monitoring** and **Matter** are both off by default. Enable monitoring to see six readings in Plugin Config with your existing bridge. Pair the optional Matter outlet separately to show power in compatible apps such as Apple Home.
 
@@ -123,7 +123,7 @@ When immediate charging is acceptable, plug the vehicle in and watch the car app
 
 ## Live monitoring
 
-**Plugin Config → Checks → Live monitoring** shows the latest readings for a confirmed session, including available phase values. Choose **Enable live monitoring** to request all six measurements every 15 seconds. The plug-in first saves the original reporting settings, then checks the wallbox after each change. You can keep using your original Apple Home outlet throughout.
+**Plugin Config → Checks → Live monitoring** shows the latest readings for a confirmed session, including available phase values. Choose **Enable live monitoring** to request all six measurements every 15 seconds. The plug-in first saves the original reporting settings, then checks the wallbox after each change. You can keep using your original Apple Home outlet throughout. After a reconnect, **Unverified** can appear while the bridge retries a timed-out meter check. The bridge reads the saved settings again without sending changes. A missing measurement appears as a dash.
 
 <img src="docs/images/setup-monitor.png" width="660" alt="Live monitoring in Plugin Config showing sample power, cumulative energy, current drawn, current offered, voltage and temperature">
 
@@ -136,6 +136,12 @@ When immediate charging is acceptable, plug the vehicle in and watch the car app
 | Optional Matter outlet | Session On or Off. Compatible controllers can read power and energy, plus voltage and current when the station reports them as single values. Per-phase values stay in Plugin Config. Each controller chooses what to display. |
 
 An open session can draw **0 W**. Missing values are left blank or marked unavailable. Readings expire after 45 seconds. The cumulative register can include energy from many sessions. Check the car for battery percentage, charge target and range.
+
+**Recovering on the same cable.** In Default ID mode, the bridge checks a paused connector in the background. If it verifies a previous Stop and a request it declined, a single **On** in Home can close that declined transaction and request a new session. It waits for the wallbox to confirm the closure first. On an older installation without that history, **On** can only ask for a new session. The station may refuse. Either path could start charging immediately. [Read the conditions and limits](docs/MONITORING.md#starting-again-without-unplugging).
+
+Home reads the latest confirmed charger state while the bridge refreshes it in the background. A delayed heartbeat can briefly suspend commands while Home still shows a recent reading. After the charger confirms the end of a session, Home can show **Off** while the bridge waits for the next connector report. The previous power reading clears.
+
+If Home says **No Response** or a switch changes during a disconnect, open **Checks** before tapping again. **Start was not confirmed** or **Stop was not confirmed** means that the result is still unknown. A full disconnect requires fresh identification and connector status. The bridge never retries a charging command on reconnect. Check the vehicle for actual power and use its controls if you need to stop. See [When the session is unclear](docs/MONITORING.md#when-the-session-is-unclear) and [connection diagnostics](docs/INSTALL.md#recover-a-session).
 
 **Paused by the car** can appear with current still offered. Check **Power** and **Current drawn** to see what the car is taking. On a three-phase charger, look for L1, L2 and L3 under **Current drawn** and **Voltage**.
 
@@ -180,10 +186,16 @@ After reconnecting, open **Checks**. Look for **Session recovered** and check **
 
 **Checks → Offline authorization settings** shows five read-only settings. An Enabled value cannot predict a successful offline start. [Read the outage checklist](docs/INSTALL.md#check-charging-without-the-bridge).
 
+## Reading the logs
+
+Check **Plugin Config → Checks** for current status. Normal logs show session results, connection problems and certificate reminders. Repeated warnings are grouped. Use Homebridge debug logging for protocol details. [How to read the child log](docs/INSTALL.md#read-the-child-log).
+
 ## What has been tested
 
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
+| EVC121 firmware 1.16.6 and Homebridge 2.5.1 · 0.2.1-preview.13 | On a Matter-only child with Default ID enabled, a fresh plug-in started charging without a card or a Home command. The wallbox and Apple Home agreed on 10.03 kW. During a separate charge the car kept charging through a connection loss and the bridge recovered the original session. | Home briefly showed No Response. It recovered without another tap. This test does not establish offline authorization or scheduled wake. |
+| EVC121 firmware 1.16.6 and Homebridge 2.5.1 · 0.2.1 previews | The driver started and stopped a real charge through the Matter-only outlet on preview 10. Preview 11 retained the paired outlet across a child restart and reported Available after unplugging. | The restart had no early authorization burst. A scheduled wake and overnight stability still need independent tests. |
 | EVC121 firmware 1.16.6 and Homebridge 2.5.1 · 0.2.0-preview.1 | Recovered a paused session on the original paired HomeKit outlet. The wallbox confirmed both settings and Plugin Config showed all six measurements, including per-phase current and voltage. | One three-phase station. Reporting varies by firmware and session. |
 | Apple Home on iPhone · 0.2.0-preview.1 | Paired Matter alongside HomeKit. Off ended a paused session. On started a new charge. Both tiles followed the session. The Matter tile showed live kW and returned to 0 W when the vehicle paused. | One household. Display of cumulative energy in Apple Home remains unverified. |
 | 0.2.0 preview · simulated charger | Tested readback, restore, stale samples and a commissioned software Matter controller. Switching to per-phase reports cleared previous single current and voltage values. | Isolated software controller with memory-only storage. Controller apps choose which values to show. |

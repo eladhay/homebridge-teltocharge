@@ -17,12 +17,12 @@ function distribution(pkg) {
   for(const k of ['homebridge-plugin','supports-hap','supports-matter'])assert.ok(pkg.keywords.includes(k))
   assert.deepEqual(Object.keys(pkg.scripts).sort(),['check','demo','test'])
   if (pkg.private===true) {
-    assert.match(pkg.version,/^0\.2\.0-preview\.[1-9]\d*$/)
+    assert.match(pkg.version,/^0\.2\.1-preview\.[1-9]\d*$/)
     assert.equal(Object.hasOwn(pkg,'publishConfig'),false)
     return 'preview'
   }
   assert.equal(Object.hasOwn(pkg,'private'),false)
-  assert.equal(pkg.version,'0.2.0')
+  assert.equal(pkg.version,'0.2.1')
   assert.deepEqual(pkg.publishConfig,{access:'public',registry:'https://registry.npmjs.org/'})
   return 'release'
 }

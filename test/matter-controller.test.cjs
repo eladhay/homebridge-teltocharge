@@ -10,8 +10,8 @@ const {simulate}=require(join(root,'lib/simulator'))
 
 // The controller and bridge share only a simulated network. Use the host's
 // Matter stack, ephemeral setup credentials and memory-only storage.
-test('Commission a software controller, report four measurements and control one simulated session',
-  {timeout:30000},async t=>{
+test('Commission a software controller, report four measurements and observe the Stop before Finishing',
+  {timeout:45000},async t=>{
   let attempts=0
   const deny=()=>{attempts++;throw Error('Host networking prohibited in commissioning fixture')}
   const saved=[]
@@ -140,11 +140,127 @@ test('Commission a software controller, report four measurements and control one
     await last
     assert.deepEqual(demo.commands,['RemoteStartTransaction','RemoteStopTransaction'])
     await wait(()=>remote.state.onOff.onOff===false)
+    // Feed the connection a post-Stop mismatch. Only the local station
+    // clock advances. The controller still sees real Matter subscriptions.
+    const s=demo.station
+    s.tags.clear()
+    s.plugAndCharge=true
+    let elapsed=0
+    const epoch=Date.now(),mono=s.clock()
+    s.now=()=>epoch+elapsed
+    s.clock=()=>mono+elapsed
+    const report=async(status,value='0',extra=[],delay=1000)=>{
+      elapsed+=delay
+      const base={connectorId:1,timestamp:s.iso()}
+      const frame=status?['StatusNotification',{...base,status,errorCode:'NoError'}]:
+        ['MeterValues',{connectorId:1,transactionId:90210,meterValue:[{timestamp:s.iso(),
+          sampledValue:[{measurand:'Power.Active.Import',unit:'W',value},...extra]}]}]
+      assert.equal(s.receive([2,'report-'+elapsed,...frame])[0],3)
+      await last
+    }
+    await report('SuspendedEVSE')
+    await report()
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===false)
+    await report('SuspendedEVSE')
+    await report()
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===true &&
+      remote.state.onOff.onOff===false && remote.state.electricalPowerMeasurement.activePower===null)
+    for(const verb of ['on','off'])await assert.rejects(async()=>remote.commandsOf('onOff')[verb]())
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.read().canStop,false)
+    assert.deepEqual(demo.commands,['RemoteStartTransaction','RemoteStopTransaction'])
+    await report(null,'200')
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===false)
+    // Replay the order seen on a paused charger. The amperage is synthetic.
+    // The controller must not see watts or regain control from this stream.
+    const flat=(wh='12345',delay=16000)=>report(null,'0',[
+      {measurand:'Current.Import',phase:'L1',unit:'A',value:'0.12'},
+      {measurand:'Energy.Active.Import.Register',unit:'Wh',value:wh}
+    ],delay)
+    await flat()
+    await flat()
+    await flat()
+    assert.equal(s.read().displayStopped,false)
+    assert.equal(remote.state.bridgedDeviceBasicInformation.reachable,false)
+    await report('SuspendedEVSE')
+    await flat()
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===true &&
+      remote.state.onOff.onOff===false && remote.state.electricalPowerMeasurement.activePower===null &&
+      remote.state.electricalEnergyMeasurement.cumulativeEnergyImported===null)
+    for(const verb of ['on','off'])await assert.rejects(async()=>remote.commandsOf('onOff')[verb]())
+    await flat()
+    assert.equal(s.read().displayStopped,true)
+    assert.equal(remote.state.onOff.onOff,false)
+    assert.deepEqual(demo.commands,['RemoteStartTransaction','RemoteStopTransaction'])
+    await flat('12346')
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===false)
+    await report('Charging')
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===true && remote.state.onOff.onOff===true)
+    await report('Available')
+    await wait(()=>remote.state.onOff.onOff===false)
     demo.scene('lost')
     await last
     await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===false)
     await assert.rejects(async()=>remote.commandsOf('onOff').on())
     assert.deepEqual(demo.commands,['RemoteStartTransaction','RemoteStopTransaction'])
+    // Exercise the actual commissioned handler. Read-only checks must
+    // allow a concurrent controller Off to revoke On before it can act.
+    const f=require('./paused-lab.cjs').fixture(s)
+    await last
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===true &&
+      remote.state.onOff.onOff===false)
+    assert.equal(s.read().resume,'matched')
+    const first=assert.rejects(async()=>remote.commandsOf('onOff').on())
+    await wait(()=>s.read().pending==='start')
+    const stale=f.sent.at(-1)
+    await assert.rejects(async()=>remote.commandsOf('onOff').off())
+    await first
+    f.cfg('2',stale)
+    assert.equal(s.read().pending,null)
+    assert.deepEqual(f.actions(),[])
+    await wait(()=>remote.state.onOff.onOff===false)
+    const resume=remote.commandsOf('onOff').on()
+    resume.catch(()=>{})
+    await wait(()=>s.read().pending==='start')
+    f.cfg()
+    assert.equal(f.actions()[0][2],'RemoteStopTransaction')
+    assert.equal(f.actions()[0][3].transactionId,302)
+    f.ack();f.tick();f.stop()
+    assert.equal(f.actions().length,1)
+    f.tick();f.status('Finishing')
+    assert.equal(f.actions()[1][2],'RemoteStartTransaction')
+    f.ack();f.tick()
+    assert.equal(f.start(f.actions()[1][3].idTag).idTagInfo.status,'Accepted')
+    f.status('Charging')
+    await resume
+    await last
+    await wait(()=>remote.state.onOff.onOff===true && remote.state.bridgedDeviceBasicInformation.reachable===true)
+    await outlet.update(s.read(),{at:Date.now(),powerW:6100})
+    await wait(()=>Number(remote.state.electricalPowerMeasurement.activePower)===6100000)
+    const off=remote.commandsOf('onOff').off()
+    off.catch(()=>{})
+    await wait(()=>s.read().pending==='stop')
+    assert.equal(f.actions()[2][3].transactionId,303)
+    f.ack();f.tick();f.stop(303)
+    // Hold the connector report until the commissioned subscriber sees
+    // the confirmed end. Command completion must still wait for Finishing.
+    try {
+      assert.equal(s.read().stopDisplay,true)
+      await last
+      await wait(()=>remote.state.onOff.onOff===false &&
+        remote.state.bridgedDeviceBasicInformation.reachable===true &&
+        remote.state.electricalPowerMeasurement.activePower===null)
+      assert.equal(s.read().pending,'stop')
+      assert.equal(s.read().canStart,false)
+      assert.equal(s.read().canStop,false)
+      assert.equal(f.actions().length,3)
+    } finally {
+      f.tick();f.status('Finishing')
+    }
+    await off
+    await last
+    await wait(()=>remote.state.onOff.onOff===false)
+    assert.equal(f.actions().length,3)
     assert.equal(warnings.some(line=>/state update failed|registration failed/.test(line)),false)
   } finally {
     await outlet.close()

@@ -25,7 +25,12 @@ To check an existing Homebridge 1.11.4 integration on Node 22 or 24, repeat the 
 | Command | What it does |
 | --- | --- |
 | `node --test test/station.test.cjs` | Exercises the charging state machine without a network listener. |
+| `node --test test/diagnostics.test.cjs test/start-restart-wire.test.cjs` | Checks boot ordering, repeated pre-boot requests and fixed probe budgets over simulated time and loopback TLS. |
+| `node --test test/refresh-home.test.cjs test/stop-display.test.cjs test/paused-home.test.cjs test/matter.test.cjs` | Exercises lost reports, tied fault timestamps, the gap after Stop and delayed host updates. Checks that display evidence never enables an operation. |
 | `node --test test/hap-authorization.test.cjs` | Sends synthetic HomeKit requests through the host’s write handler and checks per-connection authorization, confirmation, timeout and recovery. |
+| `node --test test/native-recovery.test.cjs test/start-restart-wire.test.cjs` | Checks idle read timing and the 15,000 versus 15,001 millisecond authorization boundary, with a separate timed TLS test. |
+| `node --test test/meter-commission.test.cjs test/editor-monitor.test.cjs` | Checks bounded verification retries, opt-out priority, late responses, real zero samples and sanitized notices. |
+| `node --test test/recovery.test.cjs test/recovery-wire.test.cjs` | Disconnects before a Stop acknowledgement and requires fresh connector and matching meter evidence before a new Stop. |
 | `npm test` | Runs the source tests, including HomeKit accessory behavior and the simulated TLS exchange. |
 | `npm run demo` | Regenerates the standalone demo from the project sources. |
 | `npm run check` | Checks syntax, schema defaults, lockfile and generated demo, runs source tests, packs and installs offline, then runs Homebridge integration tests against the installed copy. |
@@ -34,9 +39,15 @@ The release check uses an empty npm cache for packing and installation. It verif
 
 The host lifecycle test starts the Homebridge Server with a disposable configuration and an isolated plugin directory. It intercepts HAP publication, pairing URI and port checking. It verifies an inert configuration, one simulated outlet and a restored accessory cache. Physical pairing and a managed child upgrade require separate tests. [HOOBS experiments](docs/HOOBS.md) are unsupported and limited to simulations.
 
+## Logging checks
+
+Use Homebridge's logger. Reserve normal messages for setup, confirmed sessions, important changes and actionable failures. Use debug for redacted protocol details. Limit noisy categories with fixed local event names. Never use a frame, tag, session ID or other input as a log key. Logging must not short-circuit a reply, read, cleanup attempt or command.
+
+Run `node --test test/diagnostics.test.cjs test/start-restart-wire.test.cjs test/matter.test.cjs` to exercise the rate window, duplicate traffic, slow identification and sustained Matter failures. Wait for both sides of an isolated TLS connection to close before switching between real and simulated timers.
+
 ## Distribution checks
 
-Previews require `private: true` and no publish configuration. The allowlist in `tools/distribution.cjs` accepts the release at exactly `0.2.0` after a deliberate manifest and lockfile change. That path requires the public npm registry, public access, removal of the private flag, MIT, the intended repository and the three discovery keywords `homebridge-plugin`, `supports-hap` and `supports-matter`. All builds reject unexpected scripts. No check or workflow publishes anything.
+Previews require `private: true` and no publish configuration. The allowlist in `tools/distribution.cjs` accepts the release at exactly `0.2.1` after a deliberate manifest and lockfile change. That path requires the public npm registry, public access, removal of the private flag, MIT, the intended repository and the three discovery keywords `homebridge-plugin`, `supports-hap` and `supports-matter`. All builds reject unexpected scripts. No check or workflow publishes anything.
 
 Review all tracked files and history, private data risks, supported host evidence and rollback before changing the manifest. Run the complete verification suite on the final clean revision. Check the exact packed archive in an isolated installation and dry run. Compare the resulting SHA-512 integrity against the registry after publication. Keep public source, release tag and archive on the same version. A new version requires another explicit review.
 
@@ -61,6 +72,8 @@ node tools/check-editor.cjs /path/to/empty-preview-directory
 The second command also captures the real editor with synthetic state. Inspect the twelve Homebridge PNG files before copying them into `docs/images`. The test uses the installed UI page builder and browser library, a synthetic parent window, a temporary profile and a mock network interface. Browser requests are intercepted locally. It checks the public PEM download, private data isolation, editor flow, automatic status refresh, stale changes and mobile widths. It does not administer a running Homebridge instance. The browser pass is separate from the GitHub matrix.
 
 ## Meter and Matter checks
+
+Run `node --test test/paused.test.cjs test/paused-wire.test.cjs test/history.test.cjs test/matter-controller.test.cjs` when changing session recovery. Preserve the distinction between accepted, declined, ended and unknown references. Exercise the tagged Start, acknowledgement and a matching transaction as separate events. Verify cancellation on Off with a commissioned controller and test both legacy and current storage. Leave the physical endpoint alone during lab runs.
 
 The meter tests use a simulated OCPP peer and disposable files. Verify both keys on the initial read and after each write. Exercise interrupted restore, changed settings, repeated messages, stale timestamps across connector events, missing phases and measured zero. Confirm no Start or Stop was sent during setup. Keep raw frames and identifiers out of screenshots and logs.
 

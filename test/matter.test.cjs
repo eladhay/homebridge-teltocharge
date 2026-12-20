@@ -190,6 +190,115 @@ test('Unavailable, partial and expired measurements are null and measured zero s
   await outlet.close()
 })
 
+test('Matter separates current charger activity from authority and clears unconfirmed readings',async()=>{
+  const h=host(),outlet=h.create()
+  assert.equal(await outlet.ready,true)
+  const sample={at:Date.now(),powerW:8600,energyWh:9876}
+  const active={status:'Charging',on:true,inUse:true,uncertain:true,sessionMismatch:true}
+  const stopped={...active,status:'SuspendedEVSE',on:null,inUse:false,displayStopped:true}
+  await outlet.update(h.state,sample)
+  assert.equal(h.clusters[POWER].activePower,8600000)
+  for(const state of [active,stopped]){
+    await outlet.update(state,sample)
+    assert.equal(h.clusters[INFO].reachable,true)
+    assert.equal(h.clusters.onOff.onOff,state===active)
+    assert.equal(h.clusters[POWER].activePower,null)
+    assert.equal(h.clusters[ENERGY].cumulativeEnergyImported,null)
+    await outlet.update({...state,status:'Unknown',inUse:null},sample)
+    assert.equal(h.clusters[INFO].reachable,false)
+  }
+  for(const state of [{...stopped,displayStopped:false},{...stopped,sessionMismatch:false},
+    {...stopped,pending:'start'},{...stopped,status:'SuspendedEV'},{...active,inUse:false}]){
+    await outlet.update(state,null)
+    assert.equal(h.clusters[INFO].reachable,false)
+  }
+  assert.deepEqual(h.writes,[])
+  await outlet.close()
+})
+
+test('Failed Matter requests reconcile once after the handler without a command retry',async()=>{
+  const h=host(),outlet=h.create()
+  await outlet.ready
+  Object.assign(h.state,{on:null,uncertain:true,sessionMismatch:true,displayStopped:true,status:'SuspendedEVSE'})
+  await outlet.update(h.state,null)
+  h.station.write=async value=>{h.writes.push(value);throw Error('unconfirmed')}
+  const before=h.updates.length
+  for(let i=0;i<2;i++)await assert.rejects(h.invoke('on',actor()),h.matter.status.InvalidInState)
+  h.clusters.onOff={onOff:true}
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(h.clusters.onOff.onOff,false)
+  assert.equal(h.clusters[INFO].reachable,true)
+  assert.equal(h.updates.slice(before).filter(x=>x.cluster==='onOff').length,1)
+  assert.deepEqual(h.writes,[true,true])
+  await assert.rejects(h.invoke('on',actor()),h.matter.status.InvalidInState)
+  Object.assign(h.state,{status:'Unknown',inUse:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(h.clusters[INFO].reachable,false)
+  assert.deepEqual(h.writes,[true,true,true])
+  await outlet.close()
+})
+
+test('A superseded host read cannot take a newer confirmed report offline or publish old watts',async()=>{
+  for(const outcome of ['newer','unavailable','failed']){
+    const h=host(),outlet=h.create()
+    await outlet.ready
+    const before=h.updates.length
+    const read=h.matter.getAccessoryState
+    let first=true,release,signal
+    const reading=new Promise(r=>{signal=r})
+    h.matter.getAccessoryState=async(uuid,key)=>{
+      if(first && key===POWER){
+        first=false
+        signal()
+        return new Promise(r=>{release=r})
+      }
+      if(!first && outcome==='failed')return undefined
+      return read(uuid,key)
+    }
+    const old=outlet.update({on:true,inUse:true},{at:Date.now()-1000,powerW:7100})
+    await Promise.race([reading,old.then(()=>assert.fail('old publication skipped the meter'))])
+    const latest=outcome==='unavailable'?{on:null,inUse:null}:{on:true,inUse:true}
+    const next=outlet.update(latest,{at:Date.now(),powerW:5200})
+    release(undefined)
+    await Promise.all([old,next])
+    const offline=h.updates.slice(before).filter(r=>r.cluster===INFO&&!r.value.reachable)
+    if(outcome==='newer'){
+      assert.equal(offline.length,0)
+      assert.equal(h.clusters[INFO].reachable,true)
+      assert.equal(h.clusters[POWER].activePower,5200000)
+    }else{
+      assert.equal(h.clusters[INFO].reachable,false)
+      assert.equal(h.clusters[POWER].activePower,null)
+    }
+    assert.deepEqual(h.writes,[])
+    await outlet.close()
+  }
+})
+
+test('A waiting Matter update rechecks a short Off before publishing it after a slow meter clear',async()=>{
+  const h=host(),outlet=h.create()
+  await outlet.ready
+  const sample={at:Date.now(),powerW:7200}
+  await outlet.update({on:true,inUse:true},sample)
+  const before=h.updates.length
+  const ended={on:null,inUse:null,status:'Unknown',pending:'stop',uncertain:false}
+  const held={...ended,stopDisplay:true}
+  let live=held
+  h.station.read=()=>live
+  const read=h.matter.getAccessoryState
+  h.matter.getAccessoryState=async(uuid,key)=>{
+    if(key===POWER)live=ended
+    return read(uuid,key)
+  }
+  await outlet.update(held,sample)
+  assert.equal(live,ended)
+  assert.equal(h.clusters[INFO].reachable,false)
+  assert.equal(h.clusters[POWER].activePower,null)
+  assert.equal(h.updates.slice(before).some(r=>r.cluster==='onOff'),false)
+  assert.deepEqual(h.writes,[])
+  await outlet.close()
+})
+
 test('Registration and update errors stay isolated and cannot leak host details',async()=>{
   for (const register of [async()=>{},async()=>{throw Error('private host detail')}]) {
     const h=host()
@@ -284,4 +393,48 @@ test('Platform shares one simulated station with HAP and leaves legacy hosts wor
   }
   assert.deepEqual(await hap.read(),[false,false])
   assert.deepEqual(demo.commands,['RemoteStartTransaction','RemoteStopTransaction'])
+})
+
+test('A sustained Matter write failure reports once, keeps clearing every cluster and re-arms on recovery',async()=>{
+  const h=host()
+  const outlet=h.create()
+  assert.equal(await outlet.ready,true)
+  const working=h.matter.updateAccessoryState
+  const failed=[]
+  const outage=async(uuid,cluster)=>{failed.push(cluster);throw Error('PRIVATE-DATA')}
+  h.matter.updateAccessoryState=outage
+  for(let i=0;i<20;i++)await outlet.update({...h.state,on:true})
+  for(const cluster of ['bridgedDeviceBasicInformation','electricalPowerMeasurement','electricalEnergyMeasurement'])
+    assert.ok(failed.filter(c=>c===cluster).length>=20)
+  assert.equal(h.messages.filter(line=>line.includes('Matter state update failed')).length,1)
+  assert.equal(h.messages.filter(line=>line.includes('cached Matter')).length,1)
+  assert.deepEqual(h.writes,[])
+  h.matter.updateAccessoryState=working
+  await outlet.update(h.state)
+  assert.equal(h.clusters.bridgedDeviceBasicInformation.reachable,true)
+  h.matter.updateAccessoryState=outage
+  await outlet.update({...h.state,on:true})
+  assert.equal(h.messages.filter(line=>line.includes('Matter state update failed')).length,2)
+  assert.equal(h.messages.filter(line=>line.includes('cached Matter')).length,2)
+  assert.ok(h.messages.every(line=>!line.includes('PRIVATE')))
+  h.matter.updateAccessoryState=working
+  await outlet.close()
+})
+
+test('After a disconnect, restore the observed switch before reachability even if its old cache agrees',async()=>{
+  const h=host(),outlet=h.create()
+  await outlet.ready
+  const confirmed={on:true,inUse:true,status:'Charging',uncertain:false}
+  await outlet.update(confirmed,{at:Date.now(),powerW:10200})
+  await outlet.update({on:null,inUse:null,status:'Unknown',uncertain:true},null)
+  assert.equal(h.clusters[INFO].reachable,false)
+  assert.equal(h.clusters[POWER].activePower,null)
+  h.clusters.onOff={onOff:false}
+  const n=h.updates.length
+  await outlet.update({...confirmed,status:'SuspendedEV',inUse:false},null)
+  assert.equal(h.clusters.onOff.onOff,true)
+  assert.equal(h.clusters[POWER].activePower,null)
+  assert.deepEqual(h.updates.slice(n).map(r=>r.cluster),['onOff',INFO])
+  assert.deepEqual(h.writes,[])
+  await outlet.close()
 })

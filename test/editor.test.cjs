@@ -166,6 +166,54 @@ test('Checks warns about possible power while reconnecting or waiting on a sessi
   assert.doesNotMatch(sessionLine({...unmatched,uncertain:false}),/Stop unavailable/)
 })
 
+test('An uncertain session explains controls without diagnosing an unverified meter mismatch',t=>{
+  const now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const s={aligned:true,configured:true,child:true,mode:'manual'}
+  const live={listening:true,authenticated:true,identified:true,connector:'SuspendedEVSE',native:{},
+    at:now,connectorAt:now-40000,session:false,uncertain:true}
+  const message=patch=>problem({...s,live:{...live,...patch}})
+  for(const connector of ['SuspendedEVSE','SuspendedEV','Charging']){
+    const warning=message({connector})
+    assert.match(warning,/charger is connected.*session is uncertain/)
+    assert.match(warning,/Start, Stop and live readings are unavailable/)
+    assert.doesNotMatch(warning,/meter report/)
+  }
+  assert.doesNotMatch(message({sessionMismatch:'true'}),/meter report/)
+  assert.match(message({sessionMismatch:true,displayStopped:true}),/Home can show Off/)
+  for(const patch of [{displayStopped:false},{sessionMismatch:false},{connector:'SuspendedEV'},{connector:'Charging'}])
+    assert.doesNotMatch(message({sessionMismatch:true,displayStopped:true,...patch}),/Home can show Off/)
+  for(const patch of [{at:now-15001},{connectorAt:now+1},{connectorAt:now-120000},{identified:false},
+    {pending:true},{session:true},{connector:'Unknown'},{connector:'Faulted'},{error:'disconnected'}]){
+    assert.doesNotMatch(message({sessionMismatch:true,...patch}),/meter report|charger is connected/)
+  }
+  assert.equal(message({uncertain:false,canStart:true}),'')
+})
+
+test('Home On advice requires an explicit start path and a current verified charger-side pause',t=>{
+  const now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const state={configured:true,child:true,aligned:true,mode:'manual',hostMode:'manual'}
+  const live={listening:true,authenticated:true,identified:true,at:now,connectorAt:now-4000,native:{},
+    connector:'SuspendedEVSE',session:false,pending:false,uncertain:true,sessionMismatch:true,
+    displayStopped:true,canStart:true,canStop:false}
+  const message=(resume,patch={},profile={})=>problem({...state,...profile,live:{...live,resume,...patch}})
+  for(const resume of ['new','matched']){
+    assert.match(message(resume),/On in Home/)
+    for(const patch of [{canStart:false},{canStop:true},{displayStopped:false},{sessionMismatch:'true'},
+      {session:true},{pending:true},{uncertain:false},{connector:'Charging'},{connector:'SuspendedEV'},
+      {identified:false},{authenticated:false},{listening:false},{error:'disconnected'},
+      {at:now-15001},{connectorAt:now+1},{connectorAt:now-120000}])
+      assert.doesNotMatch(message(resume,patch),/On in Home/)
+    for(const profile of [{mode:'inspect'},{hostMode:'off'},{child:false},{aligned:false},{configured:false}])
+      assert.doesNotMatch(message(resume,{},profile),/On in Home/)
+  }
+  for(const resume of [undefined,null,'other',['matched'],true,'<script>PRIVATE</script>']){
+    assert.doesNotMatch(message(resume),/On in Home|PRIVATE/)
+    assert.match(message(resume),/Start, Stop and live readings are unavailable/)
+  }
+})
+
 test('A recent bridge update cannot refresh an old connector reading in the editor',t=>{
   const now=Date.now()
   t.mock.method(Date,'now',()=>now)

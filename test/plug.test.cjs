@@ -305,6 +305,11 @@ test('A fresh native Finishing report cannot override an open session, aging, fa
   await assert.rejects(s.write(true))
   status('Available',130000,0)
   status('Preparing')
+  assert.equal(s.read().status,'Faulted')
+  await assert.rejects(s.write(true))
+  at(131000)
+  status('Available',131000,0)
+  status('Preparing')
   assert.equal(start().idTagInfo.status,'Accepted')
   status('Finishing')
   await assert.rejects(s.write(true))
@@ -320,7 +325,13 @@ for (const boundary of ['unplug','connector fault','station fault','ended sessio
     assert.equal(replay(),'Accepted')
     assert.equal(replay(),'Accepted')
     at(1000)
-    if (boundary==='station fault') { status('Faulted',1000,0);status('Available',1000,0) }
+    if (boundary==='station fault') {
+      status('Faulted',1000,0)
+      status('Available',1000,0)
+      assert.equal(auth('LOCAL','tied-report'),'Invalid')
+      at(2000)
+      status('Available',2000,0)
+    }
     else if (boundary==='connector fault') status('Faulted')
     else {
       if (boundary==='ended session') stop(start('LOCAL').transactionId)

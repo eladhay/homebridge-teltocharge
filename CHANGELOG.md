@@ -1,5 +1,21 @@
 # Changes
 
+## 0.2.1
+
+### Charging and recovery
+
+- Check Default ID in advance while the station is idle. A fresh plug-in still needs a verified charger and a recent connector report. The bridge never sends an automatic remote Start.
+- Retry identification and late status reads within bounded deadlines. During a delayed heartbeat, block new commands and settings changes. A heartbeat alone cannot make an old charger reading current.
+- Preserve recently ended transaction IDs. When a paused session matches a Start that the bridge previously declined on the same cable, a deliberate Home On can end that session before requesting a new one. The bridge never sends Stop using a guessed ID.
+- Reconcile interrupted Start and Stop requests with charger reports. Checks and Live monitoring flag commands that remain unconfirmed. Commands are never replayed after a reconnect.
+
+### Apple Home and monitoring
+
+- Keep an open session On when the vehicle pauses at zero watts. Show Off after a confirmed Stop while waiting briefly for connector status. Hide stale readings and keep controls unavailable when the bridge lacks the evidence needed to use them.
+- Check the latest Matter switch value before restoring reachability. A connection loss can still produce No Response while the bridge recovers.
+- For existing live monitoring installations, recheck meter settings up to three times if the check times out. Display watts only after verification and a fresh matching sample. Settings writes are never retried.
+- Group recurring log warnings and move routine traffic to debug logs. Keep command failures, certificate reminders and confirmed session changes visible.
+
 ## 0.2.0
 
 - Added **Checks → Live monitoring** in Plugin Config. The dashboard works with the existing HomeKit child bridge.

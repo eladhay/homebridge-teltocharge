@@ -40,7 +40,7 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
       reports.push(data)
       binding.publishStatus(data)
     }
-    server=openServer({...binding,port:0,publishStatus},()=>{},{info:record,warn:record,error:record})
+    server=openServer({...binding,port:0,publishStatus},()=>{},{debug:record,info:record,warn:record,error:record})
     port=await server.ready
     assert.equal(live().recovered,false)
   }
@@ -74,15 +74,19 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
       chargePointModel:'TeltoCharge_EVC121',chargePointSerialNumber:serial})
     assert.equal(result.status,'Accepted')
   }
-  async function disconnect() {
+  async function disconnect(shouldNotify=true) {
     await frames.return()
     const closed=once(ws,'close')
-    ws.close()
+    const before=logs.length
+    ws.close(1000,'PRIVATE-CLOSE-DETAIL')
     await closed
     for (let i=0;i<100 && server.station.verified;i++) await new Promise(resolve=>setTimeout(resolve,10))
     assert.equal(server.station.verified,false)
     assert.equal(live().canStop,false)
     assert.equal(live().recovered,false)
+    assert.deepEqual(logs.slice(before).filter(l=>l.startsWith('OCPP connection closed:')),
+      shouldNotify?['OCPP connection closed: close frame received.']:[])
+    assert.ok(logs.every(l=>!l.includes('PRIVATE-CLOSE-DETAIL')))
   }
   await launch()
   await connect()
@@ -102,7 +106,7 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
   assert.equal(live().canStop,true)
   assert.equal(live().recovered,false)
   for (const restart of [false,true]) {
-    await disconnect()
+    await disconnect(!restart)
     if (restart) {
       server.close()
       await launch()
@@ -132,7 +136,26 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
     assert.equal(live().recovered,true)
     assert.equal(server.station.transaction.recovered,true)
   }
-  // The only actual command in the entire exchange follows this fresh write.
+  // Interrupt the first explicit Stop before an acknowledgement. A new
+  // connection can ask for evidence but must not issue another Stop.
+  const lost=assert.rejects(server.station.write(false),/unknown/)
+  assert.deepEqual((await next()).slice(2),['RemoteStopTransaction',{transactionId}])
+  await disconnect() // First warning on the restarted listener.
+  await lost
+  assert.equal(live().unconfirmed,'stop')
+  await connect()
+  const check=await next()
+  assert.deepEqual(check.slice(2),['TriggerMessage',{requestedMessage:'StatusNotification',connectorId:1}])
+  send([3,check[1],{status:'Accepted'}])
+  await status('SuspendedEV')
+  assert.equal(live().unconfirmed,'stop')
+  assert.equal(live().canStop,false)
+  await call('MeterValues',{connectorId:1,transactionId,meterValue:[{
+    timestamp:stamp(),sampledValue:[{value:'0',measurand:'Power.Active.Import',unit:'W'}]}]})
+  assert.equal(live().unconfirmed,undefined)
+  assert.equal(live().recovered,true)
+  assert.equal(live().canStop,true)
+  // Only this new controller request may issue the next command.
   const pending=server.station.write(false)
   pending.catch(()=>{})
   const request=await next()
@@ -144,7 +167,7 @@ test('TLS reconnect and restart need a matching live sample before an explicit S
   await pending
   assert.equal(live().session,false)
   assert.equal(live().canStop,false)
-  await disconnect()
+  await disconnect(false) // Grouped with the interrupted Stop above.
 
   assert.equal(logs.filter(line=>line==='Session start confirmed.').length,1)
   for (const report of reports) {

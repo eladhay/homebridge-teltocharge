@@ -637,3 +637,81 @@ test('Revocation also blocks cached Start confirmations while retaining Stop for
   assert.equal(f.station.read().canStop,true)
   assert.deepEqual(f.sent,[])
 })
+
+test('A lost Stop is visible across sockets, retains its own ID and never sends on reconnect',async t=>{
+  const f=fixture(t)
+  f.open()
+  const {station,sent}=f
+  const result=assert.rejects(station.write(false),/unknown/)
+  assert.equal(station.read().unconfirmed,undefined)
+  station.detach()
+  await result
+  assert.equal(station.read().unconfirmed,'stop')
+  assert.equal(f.store().load('LAB-123').issued.id,401)
+  f.tick(66000)
+  f.boot()
+  const checks=diagnostics({},station,x=>sent.push(x))
+  checks.boot()
+  f.tick()
+  checks.tick({busy:true})
+  assert.equal(sent.length,1)
+  checks.tick({})
+  assert.equal(sent[1][3].requestedMessage,'StatusNotification')
+  checks.receive([3,sent[1][1],{status:'Accepted'}])
+  for(let n=0;n<3;n++){f.tick();checks.tick({})}
+  assert.equal(sent.length,2)
+  assert.equal(station.read().unconfirmed,'stop')
+  assert.equal(station.read().canStop,false)
+  f.status('SuspendedEV')
+  assert.equal(station.read().unconfirmed,'stop')
+  assert.equal(station.read().canStop,false)
+  f.tick();f.meter(401)
+  assert.equal(station.transaction.id,401)
+  assert.equal(station.read().on,true)
+  assert.equal(station.read().inUse,false)
+  assert.equal(station.read().canStop,true)
+  assert.equal(station.read().unconfirmed,undefined)
+  assert.deepEqual(sent.map(f=>f[2]),['RemoteStopTransaction','TriggerMessage'])
+})
+
+test('An interrupted Stop clears only after a matching close or a real unplug',async t=>{
+  for(const event of ['close','unplug']){
+    const f=fixture(t)
+    f.open()
+    const pending=assert.rejects(f.station.write(false),/unknown/)
+    f.station.receive([3,f.sent[0][1],{status:'Accepted'}])
+    f.station.detach()
+    await pending
+    f.tick();f.boot();f.tick()
+    f.stop(999)
+    assert.equal(f.station.read().unconfirmed,'stop')
+    if(event==='close')f.stop()
+    else f.status('Available')
+    assert.equal(f.station.read().unconfirmed,undefined)
+    assert.equal(f.station.read().canStop,false)
+    assert.equal(f.sent.length,1)
+  }
+})
+
+test('An unconfirmed Start retains no ability to issue a new command. A rejection is conclusive',async t=>{
+  for(const kind of ['lost','rejected','late']){
+    const f=fixture(t)
+    f.status('Preparing')
+    const pending=assert.rejects(f.station.write(true),kind==='rejected'?/rejected/:/unknown/)
+    const [frame]=f.sent
+    if(kind==='lost')f.station.detach()
+    else f.station.receive([3,frame[1],{status:kind==='rejected'?'Rejected':'Accepted'}])
+    f.tick(6501)
+    await pending
+    if(kind==='lost')f.boot()
+    if(kind!=='rejected')assert.equal(f.station.read().unconfirmed,'start')
+    else assert.equal(f.station.read().unconfirmed,undefined)
+    if(kind==='late'){
+      const reply=f.station.receive([2,'late','StartTransaction',{connectorId:1,meterStart:10,
+        idTag:frame[3].idTag,timestamp:f.stamp()}])
+      assert.equal(reply[2].idTagInfo.status,'Accepted')
+    }else f.status('Available')
+    assert.equal(f.station.read().unconfirmed,undefined)
+    assert.equal(f.sent.length,1)
+  }
+})

@@ -37,7 +37,8 @@ for (const kind of ['StartTransaction','StopTransaction','MeterValues']) {
     assert.equal(check.tick(60),false)
     assert.notEqual(frames[0][1],frames[1][1])
     for(const f of frames) assert.deepEqual(f.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
-    assert.equal(warning.length,2)
+    assert.equal(warning.length,1)
+    assert.match(warning[0],/before identification/)
     assert.ok(warning.every(s=>!s.includes('SAMPLE-PRIVATE')))
   })
 }
@@ -45,9 +46,79 @@ for (const kind of ['StartTransaction','StopTransaction','MeterValues']) {
 function identityTrace() {
   const frames=[],lines=[]
   const write=line=>lines.push(line)
-  const check=identification(frame=>frames.push(frame),{info:write,warn:write})
+  const check=identification(frame=>frames.push(frame),{debug:write,info:write,warn:write})
   return {check,frames,lines}
 }
+
+test('An early Authorize burst advances only the first probe, never the deadline or trust',()=>{
+  for(const outcome of ['Rejected','Accepted','NotImplemented','silent']){
+    const {check,frames,lines}=identityTrace()
+    const call=[2,'PRIVATE-CALL','Authorize',{idTag:'PRIVATE-TAG'}]
+    check.receive(call)
+    assert.equal(frames.length,1)
+    if(outcome!=='silent')check.receive([3,frames[0][1],{status:outcome}])
+    const retry=outcome==='Rejected'
+    const deadline=retry?60:20
+    for(let s=1;s<deadline;s++){
+      check.receive(call,true)
+      if(s<=16)check.receive([2,'PRIVATE-'+s,'Authorize',{idTag:'PRIVATE-TAG'}])
+      assert.equal(check.tick(s),true)
+      assert.equal(frames.length,s<20?1:s<47?2:3)
+      if(s===20 || s===47)check.receive([3,frames.at(-1)[1],{status:'Rejected'}])
+    }
+    assert.equal(check.tick(deadline),false)
+    for(const frame of frames)assert.deepEqual(frame.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
+    check.finish(false)
+    check.finish(false)
+    assert.equal(lines.filter(s=>s.startsWith('Authorize before identification')).length,1)
+    assert.deepEqual(lines.filter(s=>s.includes('Authorize calls before identification')),[
+      'Observed '+(deadline+16)+' Authorize calls before identification. '+(deadline-1)+' used cached call IDs.'])
+    assert.ok(lines.every(s=>!/PRIVATE|identify-/.test(s)))
+  }
+})
+
+test('Malformed Authorize cannot advance a probe and a later Authorize cannot duplicate one',()=>{
+  const {check,frames}=identityTrace()
+  for(const frame of [
+    [2,'x','Authorize',{}], [2,'x','Authorize',{idTag:42}],
+    [2,'x','Authorize',{idTag:'A'.repeat(21)}], [2,'','Authorize',{idTag:'A'}],
+    [2,'x'.repeat(37),'Authorize',{idTag:'A'}], [2,'x','Authorize',null],
+    [2,'x','Authorize',{idTag:'A'},{}], [3,'x','Authorize',{idTag:'A'}]
+  ])check.receive(frame)
+  assert.equal(frames.length,0)
+  check.tick(3)
+  check.receive([2,'x','Authorize',{idTag:'A'}])
+  assert.equal(frames.length,1)
+  check.receive([3,frames[0][1],{status:'Accepted'}])
+  check.receive([2,'y','Authorize',{idTag:'A'}])
+  assert.equal(check.tick(20),false)
+  assert.equal(frames.length,1)
+})
+
+test('An early Authorize is separate from queued transaction evidence, including across reconnects',()=>{
+  const previous=identityTrace()
+  previous.check.receive([2,'first','Authorize',{idTag:'PRIVATE'}])
+  previous.check.finish(false)
+  for(const kind of ['MeterValues','StartTransaction']){
+    const {check,frames,lines}=identityTrace()
+    const queued=[2,'queued',kind,{connectorId:1,meterValue:[{}]}]
+    const call=[2,'first','Authorize',{idTag:''}]
+    check.receive(call)
+    assert.equal(frames.length,1)
+    check.receive(queued)
+    check.receive(call,true)
+    check.receive([3,previous.frames[0][1],{status:'Rejected'}])
+    check.receive([3,frames[0][1],{status:'Rejected'}])
+    assert.equal(check.tick(20),true)
+    check.receive([3,frames[1][1],{status:'Rejected'}])
+    assert.equal(check.tick(47),true)
+    assert.equal(frames.length,kind==='MeterValues'?3:2)
+    assert.equal(check.tick(60),false)
+    check.finish(false)
+    assert.ok(lines.includes('Observed 2 Authorize calls before identification. 1 used cached call IDs.'))
+    assert.ok(lines.every(line=>!line.includes('PRIVATE')))
+  }
+})
 
 for(const [outcome,answer] of [
   ['accepted',id=>[3,id,{status:'Accepted'}]],
@@ -68,13 +139,128 @@ for(const [outcome,answer] of [
     check.receive(answer('PRIVATE'))
     check.receive(answer(id))
     check.receive(answer(id))
-    assert.equal(check.tick(20),false)
+    const retry=outcome==='rejected'
+    assert.equal(check.tick(20),retry)
+    if(retry)assert.equal(check.tick(60),false)
     assert.equal(lines.filter(s=>s.includes('probe 1 '+outcome)).length,1)
     assert.ok(lines.some(s=>s.includes('without BootNotification')))
     assert.ok(lines.every(s=>!s.includes(id)&&!s.includes('PRIVATE')&&!s.includes('identified.')))
-    assert.equal(frames.length,1)
+    assert.equal(frames.length,retry?2:1)
   })
 }
+
+test('A quiet charger rejecting the first probe gets another check with a fixed deadline',()=>{
+  for(const status of ['Accepted','Rejected']){
+    const {check,frames,lines}=identityTrace()
+    check.tick(3)
+    const reject=[3,frames[0][1],{status:'Rejected'}]
+    check.receive(reject)
+    assert.equal(check.tick(19),true)
+    assert.equal(frames.length,1)
+    assert.equal(check.tick(20),true)
+    assert.equal(frames.length,2)
+    assert.notEqual(frames[0][1],frames[1][1])
+    for(const f of frames)assert.deepEqual(f.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
+    check.receive(reject)
+    check.receive([3,frames[1][1],{status}])
+    assert.equal(check.tick(47),true)
+    assert.equal(check.tick(59),true)
+    assert.equal(check.tick(60),false)
+    assert.equal(frames.length,status==='Rejected'?3:2)
+    assert.equal(lines.filter(l=>l.includes('probe 2 '+status.toLowerCase())).length,1)
+    assert.ok(lines.at(-1).includes('without BootNotification'))
+  }
+})
+
+test('Two correlated refusals permit a final probe with a valid meter or on a quiet connection',()=>{
+  for(const variant of ['valid','bad-meter','no-meter','late','first-accepted','second-accepted','stale-id','error']){
+    const {check,frames,lines}=identityTrace()
+    check.tick(3)
+    const first=frames[0][1]
+    check.receive([3,first,{status:variant==='first-accepted'?'Accepted':'Rejected'}])
+    if(variant!=='no-meter')check.receive([2,'PRIVATE','MeterValues',
+      {connectorId:variant==='bad-meter'?0:1,meterValue:[{timestamp:'2026-01-02T03:04:05Z',sampledValue:[{value:'123456'}]}]}])
+    assert.equal(check.tick(20),true)
+    const second=frames[1][1]
+    const reply=variant==='error'?[4,second,'InternalError','PRIVATE',{}]:
+      [3,variant==='stale-id'?first:second,{status:variant==='second-accepted'?'Accepted':'Rejected'}]
+    if(variant!=='late')check.receive(reply)
+    for(let sec=21;sec<47;sec++)assert.equal(check.tick(sec),true)
+    assert.equal(frames.length,2)
+    assert.equal(check.tick(47),true)
+    if(variant==='late')check.receive(reply)
+    const final=variant==='valid' || variant==='no-meter'
+    if(final){
+      const third=frames[2]
+      assert.ok(third)
+      assert.deepEqual(third.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
+      assert.equal(new Set(frames.map(f=>f[1])).size,3)
+      check.receive([3,third[1],{status:'Rejected'}])
+    }
+    for(let sec=48;sec<60;sec++)assert.equal(check.tick(sec),true)
+    assert.equal(check.tick(60),false)
+    assert.equal(frames.length,final?3:2)
+    assert.ok(lines.every(s=>!s.includes('PRIVATE')&&!s.includes('123456')))
+  }
+})
+
+test('Quiet recovery still requires an actual boot after a third accepted trigger',()=>{
+  const {check,frames}=identityTrace()
+  for(const second of [3,20,47]){
+    assert.ok(check.tick(second))
+    const f=frames.at(-1)
+    assert.equal(f[3].requestedMessage,'BootNotification')
+    check.receive([3,f[1],{status:second===47?'Accepted':'Rejected'}])
+  }
+  assert.equal(frames.length,3)
+  for(let s=48;s<90;s++)assert.ok(check.tick(s))
+  assert.equal(check.tick(90),false)
+  assert.equal(frames.length,3)
+})
+
+test('Only the final matched acceptance adds a bounded wait for the actual boot, with no more requests',()=>{
+  for(const result of ['accepted','malformed','expired','old-id','error','silent','rejected']){
+    const {check,frames}=identityTrace()
+    const meter=[2,'early','MeterValues',{connectorId:1,meterValue:[{sampledValue:[{value:'42'}]}]}]
+    check.tick(3)
+    check.receive(meter)
+    check.receive([3,frames[0][1],{status:'Rejected'}])
+    check.tick(20)
+    check.receive([3,frames[1][1],{status:'Rejected'}])
+    check.tick(47)
+    const last=frames[2][1]
+    const reply=[3,result==='old-id'?frames[1][1]:last,{status:result==='rejected'?'Rejected':'Accepted'}]
+    if(result==='malformed')reply.push({})
+    if(result==='expired')assert.equal(check.tick(60),false)
+    if(result==='error')check.receive([4,last,'InternalError','',{}])
+    else if(result!=='silent')check.receive(reply)
+    check.receive(meter)
+    assert.equal(check.tick(60),result==='accepted',result)
+    if(result==='accepted'){
+      for(let sec=61;sec<90;sec++){
+        check.receive(reply)
+        check.receive(meter)
+        assert.equal(check.tick(sec),true)
+      }
+      assert.equal(check.tick(90),false)
+    }
+    assert.equal(frames.length,3)
+  }
+})
+
+test('An unsolicited, late or malformed rejection never extends a quiet connection',()=>{
+  for(const scenario of ['unrelated','late','malformed']){
+    const {check,frames}=identityTrace()
+    check.tick(3)
+    const id=frames[0][1]
+    if(scenario==='late')check.receive([3,id,{status:'Accepted'}])
+    const result=[3,scenario==='unrelated'?'another':id,{status:'Rejected'}]
+    if(scenario==='malformed')result.push('invalid')
+    check.receive(result)
+    assert.equal(check.tick(20),false)
+    assert.equal(frames.length,1)
+  }
+})
 
 test('An accepted trigger followed by pre-boot traffic and a rejection keeps both outcomes separate',()=>{
   const {check,frames,lines}=identityTrace()
@@ -141,11 +327,11 @@ test('Pre-boot samples use physical coordinates and report each observation once
   }
 })
 
-function fixture() {
+function fixture(log) {
   const frames=[]
   let ms=0
   const station={verified:false,clock:()=>ms,now:()=>base+ms,read:()=>({status:station.last?.status??'Unknown'})}
-  const poll=diagnostics({readOfflineSettings:true},station,frame=>frames.push(frame))
+  const poll=diagnostics({readOfflineSettings:true},station,frame=>frames.push(frame),log)
   const tick=(n,options={})=>{ms+=n;poll.tick(options)}
   const boot=()=>{station.verified=true;poll.boot()}
   return {station,poll,frames,tick,boot}
@@ -238,6 +424,146 @@ test('Fresh status is requested while waiting for a cable or an idle setup, neve
   assert.equal(connectorAt(station),base)
 })
 
+function delayedPause(log){
+  const f=fixture(log)
+  const {station,frames,tick,boot}=f
+  station.last={at:0,timestamp:base,status:'SuspendedEVSE'}
+  station.meterReference=true
+  const state={sessionMismatch:true,status:'SuspendedEVSE',displayStopped:true}
+  station.read=()=>state
+  boot()
+  tick(0) // initial check for an unmatched session
+  tick(55000) // scheduled refresh, no actual StatusNotification yet
+  const status=()=>frames.filter(f=>f[3].requestedMessage==='StatusNotification')
+  assert.equal(status().length,2)
+  return {...f,state,status}
+}
+
+test('One missed pause report gets one extra read before the 90-second Start limit',()=>{
+  const {poll,station,frames,tick,status}=delayedPause()
+  tick(14999)
+  assert.equal(status().length,2)
+  tick(1)
+  const extra=status()[2]
+  assert.ok(extra)
+  assert.deepEqual(extra.slice(2),['TriggerMessage',{requestedMessage:'StatusNotification',connectorId:1}])
+  poll.receive([3,extra[1],{status:'Accepted'}])
+  assert.equal(connectorAt(station),base)
+  for(let i=0;i<39;i++)tick(1000)
+  assert.equal(status().length,3)
+  tick(1000)
+  assert.equal(status().length,4,'normal cadence is preserved even if the extra read fails')
+  assert.ok(frames.every(f=>['GetConfiguration','TriggerMessage'].includes(f[2])))
+})
+
+test('Only a matched recent status reply on this boot supplies transport diagnostics',()=>{
+  const {station,poll,tick,status,boot}=delayedPause()
+  const id=status()[1][1]
+  for(const frame of [[3,'other',{status:'Accepted'}],[3,id,{status:'PRIVATE'}],
+    [3,id,{status:'Rejected'},'bad'],[4,id],[2,id,'StatusNotification',{}]]){
+    poll.receive(frame)
+    assert.equal(poll.lastStatusReplyAt,undefined)
+  }
+  tick(1000)
+  poll.receive([3,id,{status:'Rejected'}])
+  assert.equal(poll.lastStatusReplyAt,56000)
+  tick(2000)
+  poll.receive([3,id,{status:'Accepted'}])
+  assert.equal(poll.lastStatusReplyAt,56000)
+  assert.equal(connectorAt(station),base)
+  boot()
+  poll.receive([3,id,{status:'Accepted'}])
+  assert.equal(poll.lastStatusReplyAt,undefined)
+})
+
+test('An unconfirmed pause gets one additional status query only with fresh supporting evidence',()=>{
+  for(const reason of ['ready','none','no-pair','busy','meter','waiting','pending','suspect','expired','changed']){
+    const logs=[]
+    const {station,poll,frames,tick,state,status}=delayedPause({debug:l=>logs.push(l)})
+    state.displayStopped=false
+    if(reason!=='none')station.needsPauseRefresh=()=>reason!=='no-pair'
+    if(reason==='changed')state.status='SuspendedEV'
+    if(reason==='suspect')station.transportUncertain=true
+    if(reason==='pending')station.pending={type:'stop'}
+    tick(reason==='expired'?35000:15000,{busy:reason==='busy',meterBusy:reason==='meter',
+      waitingForCable:reason==='waiting'})
+    // The existing waiting-for-cable path can request its own refresh.
+    if(reason==='waiting'){
+      assert.equal(logs.length,0)
+      continue
+    }
+    assert.equal(status().length,reason==='ready'?3:2,reason)
+    if(reason!=='ready')continue
+    const req=status().at(-1)
+    poll.receive([3,req[1],{status:'Accepted'}])
+    assert.equal(poll.lastStatusReplyAt,70000)
+    assert.equal(connectorAt(station),base)
+    tick(1000)
+    assert.equal(status().length,3)
+    assert.equal(state.displayStopped,false)
+    assert.ok(logs.some(l=>l.includes('requested')))
+    assert.ok(logs.some(l=>l.includes('accepted')))
+    assert.ok(logs.every(l=>!l.includes(req[1])))
+    assert.ok(frames.every(f=>['TriggerMessage','GetConfiguration'].includes(f[2])))
+    const update=[2,'PRIVATE','StatusNotification',{connectorId:1}]
+    poll.receive(update)
+    assert.equal(logs.length,2)
+    station.last={status:'SuspendedEVSE',timestamped:true,received:base+71000,
+      timestamp:base+71000,at:71000}
+    poll.receive(update)
+    poll.receive(update)
+    assert.equal(logs.length,3)
+    assert.ok(logs.at(-1).includes('newer dated report'))
+    assert.ok(logs.every(l=>!l.includes('PRIVATE')))
+  }
+})
+
+test('With an unmatched stream the first Off can use a fresh recheck but never its acknowledgment',()=>{
+  const {fixture:paused}=require('./paused-lab.cjs')
+  const {homeValue}=require(join(root,'lib/station'))
+  for(const response of ['status','rejected','ack-only','unanswered']){
+    const f=paused(undefined,{legacy:true}),requests=[]
+    let t=0
+    const poll=diagnostics({},f.s,frame=>requests.push({t,frame}))
+    f.tick(47000)
+    f.status()
+    poll.boot()
+    for(;t<=120;t++) {
+      if(t)f.tick()
+      if(t%15===4)f.sample()
+      if(t===72 && response==='status') f.status()
+      poll.tick({})
+      if(t===70 && response!=='unanswered'){
+        const {frame}=requests.at(-1)
+        poll.receive([3,frame[1],{status:response==='rejected'?'Rejected':'Accepted'}])
+      }
+      const state=f.s.read()
+      const confirmed=response==='status' && t>=79
+      assert.equal(homeValue(state,'on'),confirmed?false:null,response+' at '+t)
+      assert.equal(state.canStart,confirmed)
+      assert.equal(state.canStop,false)
+      if(t===120 && !confirmed)assert.equal(state.status,'Unknown')
+    }
+    assert.deepEqual(requests.filter(({frame})=>frame[3].requestedMessage==='StatusNotification')
+      .map(({t})=>t),[0,55,70,110])
+    assert.ok(requests.every(({frame})=>frame[2]==='TriggerMessage'))
+    assert.equal(f.actions().length,0)
+  }
+})
+
+test('A timely report or an ineligible pause needs no extra connector traffic',()=>{
+  for(const reason of ['timely','pending','busy','config','resolved','not-stopped','expired','other-status']){
+    const {station,state,status,tick}=delayedPause()
+    if(reason==='timely')station.last={at:55000,timestamp:base+55000,status:'SuspendedEVSE'}
+    if(reason==='pending')station.pending={type:'start'}
+    if(reason==='resolved')state.sessionMismatch=false
+    if(reason==='not-stopped')state.displayStopped=false
+    if(reason==='other-status')state.status='SuspendedEV'
+    tick(reason==='expired'?35000:15000,{busy:reason==='busy',meterBusy:reason==='config'})
+    assert.equal(status().length,2,reason)
+  }
+})
+
 test('A second dispute on the same boot gets a new bounded window for independent proof',()=>{
   const {station,frames,tick,boot}=fixture()
   boot()
@@ -280,4 +606,32 @@ test('A slow meter setting defers the offline read while preserving urgent statu
   assert.equal(frames[0][3].requestedMessage,'StatusNotification')
   tick(1)
   assert.equal(frames[1][2],'GetConfiguration')
+})
+
+test('The log window is local, bounded by event and independent of charging operations',()=>{
+  const {eventLog}=require(join(root,'lib/logging'))
+  let at=0
+  const warnings=[],info=[],errors=[]
+  const target={warn:x=>warnings.push(x),info:x=>info.push(x),error:x=>errors.push(x)}
+  const log=eventLog(target,()=>at)
+  log.debug('No debug handler is required.')
+  for(let i=0;i<1303;i++)log.warn('Authorization declined.','auth-declined')
+  assert.deepEqual(warnings,['Authorization declined.'])
+  at=299999
+  log.warn('Authorization declined.','auth-declined')
+  log.warn('Session start declined.','start-declined')
+  assert.equal(warnings.length,2)
+  at=300000
+  log.warn('Authorization declined.','auth-declined')
+  assert.equal(warnings[2],'Authorization declined. Suppressed 1303 repeats.')
+  for(let i=0;i<2;i++){
+    log.info('Session stop confirmed.')
+    log.warn('Session command unconfirmed.')
+    log.error('Secure listener unavailable.')
+  }
+  assert.equal(info.length,2)
+  assert.equal(errors.length,2)
+  assert.equal(warnings.length,5)
+  eventLog(target,()=>at).warn('Authorization declined.','auth-declined')
+  assert.equal(warnings.length,6)
 })

@@ -20,6 +20,15 @@ function fixture(params={},status='Preparing'){
   boot()
   return {s,frames,logs,tick,answer,state,boot}
 }
+test('An uncertain transport cannot claim a native mode permit',()=>{
+  let attempts=0
+  const {s,frames,answer,tick}=fixture({consumeNativePermit(){attempts++;return true}})
+  answer(read('0'))
+  s.transportUncertain=true
+  tick()
+  assert.equal(attempts,0)
+  assert.deepEqual(frames.map(f=>f[2]),['GetConfiguration'])
+})
 test('Only the approved key is written once and activation needs readback',()=>{
   const {s,frames,tick,answer,state,boot}=fixture()
   assert.deepEqual(frames[0].slice(2),['GetConfiguration',{key:[key]}])

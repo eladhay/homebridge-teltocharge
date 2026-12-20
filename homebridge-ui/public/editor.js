@@ -57,11 +57,13 @@
       ${rows.join('')}
       <small>Missing, unsupported or timed-out readings stay unknown. This check leaves all five settings unchanged.</small></details>`
   }
-  function sessionLine(l) {
+  function sessionLine(l,connector=l.connector,resume=false) {
+    if(connector==='Unknown'&&!l.pending)return 'Session status unknown'
     const session=l.session?(l.recovered?'Session recovered':'Session confirmed'):
-      l.connector==='Charging'?'Charger reports charging':'No confirmed session'
+      connector==='Charging'?'Charger reports charging':'No confirmed session'
     const control=l.pending?'Request pending':l.canStop?'Stop available':
-      l.session||l.uncertain||l.connector==='Charging'?'Stop unavailable':l.canStart?'Start available':'Controls idle'
+      resume?'Start available in Home · Stop unavailable':
+      l.session||l.uncertain||connector==='Charging'?'Stop unavailable':l.canStart?'Start available':'Controls idle'
     return session+' · '+control
   }
   const metrics=[
@@ -76,6 +78,46 @@
   const format=new Intl.NumberFormat(undefined,{maximumSignificantDigits:9})
   const available=(l,now)=>l?.listening===true&&l.authenticated===true&&l.identified===true&&!l.error&&
     Number.isSafeInteger(l.at)&&l.at>0&&l.at<=now&&now-l.at<=15000
+  function currentConnector(l){
+    if(!available(l,Date.now()))return 'Unknown'
+    // Match Station.read() for active states. A station fault can arrive without a connector timestamp.
+    if(activeConnectors.includes(l.connector))return connectorAge(l)<120000?l.connector:'Unknown'
+    return [...idleConnectors,'Faulted','Unavailable','Reserved'].includes(l.connector)?l.connector:'Unknown'
+  }
+  const pauseLabel=connector=>connector==='SuspendedEV'?'Paused by the car':connector==='SuspendedEVSE'?'Paused by the charger':''
+  function canResume(s){
+    const l=s.live
+    return s.configured===true&&s.child===true&&s.aligned===true&&s.mode==='manual'&&s.hostMode==='manual'&&
+      currentConnector(l)==='SuspendedEVSE'&&l.sessionMismatch===true&&l.displayStopped===true&&
+      l.uncertain===true&&l.pending===false&&l.session===false&&l.canStart===true&&l.canStop===false&&
+      ['new','matched'].includes(l.resume)
+  }
+  function retryNotice(l){
+    if(l?.reporting?.state!=='timeout')return ''
+    if(l.reporting.retry==='waiting')return 'The meter check timed out. The bridge will check again automatically when the connection is ready. No settings were changed.'
+    if(l.reporting.retry==='ended')return 'Meter checks ended without confirmation. Check the connection and reporting settings. No settings were changed.'
+    return ''
+  }
+  function commandWarning(l){
+    const action=l?.unconfirmed==='start'?'Start':l?.unconfirmed==='stop'?'Stop':''
+    return action?action+' was not confirmed. Check power in the vehicle and use its controls to stop if needed. The plugin will not retry automatically.':''
+  }
+  function sessionAdvice(s){
+    const l=s.live
+    if(s.mode!=='manual'||!activeConnectors.includes(currentConnector(l))||
+       l.session!==false||l.uncertain!==true||l.pending)return ''
+    if(canResume(s)){
+      const action=l.resume==='new'?
+        'On in Home requests a new session only. The charger may decline. No command targets the unverified transaction.':
+        'On in Home can end only the transaction Homebridge declined on this cable. It requests a new session only after the charger confirms the stop.'
+      return action+' Charging may start immediately. Check power in the car and use its controls to stop if needed.'
+    }
+    const reason=l.sessionMismatch===true?'Homebridge can’t match the meter report to a known session.':'The session is uncertain.'
+    const hint=l.displayStopped===true&&l.sessionMismatch===true&&l.connector==='SuspendedEVSE'?
+      'Home can show Off after a confirmed stop and fresh zero-power readings. ':'Home may still show charging status. '
+    return 'The charger is connected. '+reason+' '+hint+
+      'Start, Stop and live readings are unavailable. Check power in the car and use its controls to stop if needed.'
+  }
   function reading(value,unit) {
     if(!Number.isFinite(value))return '<span class="no-value" aria-label="Not reported">—</span>'
     const kilo=(unit==='W'||unit==='Wh')&&Math.abs(value)>=1000
@@ -102,11 +144,12 @@
       return `<div><dt>${label}</dt>${main}${rows.join('')}</div>`
     })
     const busy=online&&l.reporting?.busy===true
-    const state=!online?'Offline':busy&&!active?'Pending':!active?'Monitoring off':stale?'Stale':!hasData?'No readings':paused?'Paused':'Fresh'
+    const retry=online&&!active&&retryNotice(l)
+    const state=!online?'Offline':busy&&!active?'Pending':retry?'Unverified':!active?'Monitoring off':stale?'Stale':!hasData?'No readings':paused?'Paused':'Fresh'
     const stamp=dated?`<time datetime="${new Date(at).toISOString()}">${html(new Date(at).toLocaleString())}</time>`:''
     const detail=!online?'No recent verified connection. Check the car directly.':
       busy&&!active?'Waiting for the charger to confirm its reporting settings.':
-      !active?'Open Reporting settings below to review live monitoring.':
+      retry?retry:!active?'Open Reporting settings below to review live monitoring.':
       !session?'Readings require a confirmed charging session.':
       stale?`Last sample ${stamp}. Readings expire after 45 seconds.`:
       !hasData?(stamp?`No supported values in the sample at ${stamp}.`:'Waiting for a meter sample. The charger may report only during a session.'):
@@ -156,6 +199,8 @@
     if(!s.aligned)return 'The private settings and Homebridge differ. Stage the matching settings below, save and restart the dedicated bridge.'
     if(!s.child)return 'Assign TeltoCharge to its own child bridge. Save and restart Homebridge, then reopen this page.'
     if(!l)return 'No recent update. Check the child bridge logs, private file permissions, bridge address and port. Reopen after the bridge starts.'
+    const warning=commandWarning(l)
+    if(warning)return warning
     if(l.error)return ({
       tls:'TLS failed. Check Level 2, the selected root, the IP in the URL and the date on both devices.',
       credentials:'Sign-in failed. Check the URL ending, case-sensitive identity and 40 hex characters.',
@@ -175,7 +220,8 @@
     if(l.connector==='Unknown')return 'No fresh connector report yet. A network connection alone does not confirm charging status.'
     if(['Faulted','Unavailable','Reserved'].includes(l.connector))return 'The connector is unavailable. Check the Teltonika app and resolve the condition before testing.'
     if(s.mode==='manual' && l.session && !l.canStop)return 'Stop is unavailable for this session. Use the vehicle controls to stop and confirm power has dropped.'
-    if(l.uncertain || (l.connector==='Charging'&&!l.session&&s.mode==='manual'))return 'The session is uncertain. Use the car to stop if needed. The plugin will not guess a transaction ID.'
+    if(l.uncertain || (l.connector==='Charging'&&!l.session&&s.mode==='manual'))
+      return sessionAdvice(s)||'The session is uncertain. Use the car to stop if needed. The plugin will not guess a transaction ID.'
     if(l.connector!=='Available'&&s.mode==='inspect')return 'Inspect refuses charging. Unplug the car and wait for Available before enabling controls.'
     if(l.connector==='Available'&&connectorAge(l)>15000)return waitForStatus
     return ''
@@ -413,17 +459,17 @@
       actions(go(2,'Security'),go(4,'Check connection →','primary'))
   }
   function checks(){
-    const l=s.live||{},ok=l.identified&&l.authenticated&&l.listening
+    const l=s.live||{},ok=available(l,Date.now())
     const trouble=problem(s)
-    const label=l.connector||'Unknown'
+    const label=currentConnector(l),pause=pauseLabel(label)
     return heading('Connection check','Follow the connection from Homebridge to the cable. These checks read the latest bridge report.')+
       box(statusRow('Dedicated child bridge','Separate from your other accessories',s.child,s.child?'Configured':'Set up required')+
         statusRow('Secure listener',html(s.address)+ ' · port '+html(s.port),l.listening,l.listening?'Listening':'Waiting')+
         statusRow('OCPP connection','Level 2 · encrypted and authenticated',l.authenticated,l.authenticated?'Connected':'Waiting')+
         statusRow('Charger identity','Teltonika EVC121 · model and serial',ok,ok?'Verified':'Waiting')+
-        statusRow('Connector 1',connectorLabel(l),ok&&label!=='Unknown'&&connectorAge(l)<=15000,label))+
+        statusRow('Connector 1',(pause?pause+' · ':'')+connectorLabel(l),ok&&label!=='Unknown'&&connectorAge(l)<=15000,label))+
       box(`<div class="split"><strong>${s.mode==='manual'?'Apple Home control':'Inspection only'}</strong>${button('refresh','Refresh','inline')}</div>
-        <p>${sessionLine(l)}</p>
+        <p>${sessionLine(l,label,canResume(s))}</p>
         <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>
         ${button('monitor','Live monitoring →','inline')}`,'panel')+
       msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
@@ -437,7 +483,7 @@
     const state=l?.reporting?.state
     const waiting=l?.reporting?.busy&&!['checking','writing','verifying'].includes(state)
     const result=!available(l,Date.now())||!Object.hasOwn(reportingText,state)?'Reporting status unknown.':
-      waiting?'A request is waiting for the bridge. It expires after 30 seconds if the bridge cannot start it.':reportingText[state]
+      waiting?'A request is waiting for the bridge. It expires after 30 seconds if the bridge cannot start it.':retryNotice(l)||reportingText[state]
     const enable=access.enable?`
       <p>Ask this charger to send power, energy, current drawn, current offered, voltage and temperature every <strong>15 seconds</strong>. Actual readings depend on the charger.</p>
       <p>This saves your approval privately for this charger and changes its reporting settings. The changes can persist after the plugin stops. Closing this window or turning off Matter leaves them in place.</p>
@@ -455,13 +501,12 @@
   }
   function monitorBody(){
     const l=s.live,online=available(l,Date.now())
-    const paused=online&&(l.connector==='SuspendedEV'?'Paused by the car':l.connector==='SuspendedEVSE'?'Paused by the charger':'')
-    const connector=online&&[...activeConnectors,...idleConnectors,'Faulted','Unavailable','Reserved'].includes(l.connector)?
-      paused||l.connector:'Unknown'
-    return box(meterSnapshot(l,Date.now(),expiredAt))+
-      box(`<div class="split"><h3>Charging session</h3><strong>${connector}</strong></div>
-        <p>${online?sessionLine(l):'Session status unknown'}</p>
-        <small>${online?connectorLabel(l)+'. ':''}Check the car to confirm power delivery.</small>`,'panel')
+    const connector=currentConnector(l)
+    const warning=commandWarning(l)
+    return (warning?msg(warning,'attention'):'')+box(meterSnapshot(l,Date.now(),expiredAt))+
+      box(`<div class="split"><h3>Charging session</h3><strong>${pauseLabel(connector)||connector}</strong></div>
+        <p>${online?sessionLine(l,connector,canResume(s)):'Session status unknown'}</p>
+        <small>${online?connectorLabel(l)+'. ':''}${sessionAdvice(s)||'Check the car to confirm power delivery.'}</small>`,'panel')
   }
   function monitor(){
     settingsMarkup=reporting()
@@ -562,7 +607,7 @@
     if(!keep)note()
     screen=n
     const header=$('connection')
-    const connected=n===9?available(s.live,Date.now()):s.live?.authenticated&&s.live.identified
+    const connected=n===9||n===4?available(s.live,Date.now()):s.live?.authenticated&&s.live.identified
     header.textContent=n===7?'Simulation':connected?'Connected':n===9?'Offline':s.configured?'Setup saved':'Local setup'
     header.className='pill'+(connected&&n!==7?' ok':'')
     $('nav').innerHTML=steps.map((label,i)=>button('step-'+i,label,i===(n===9?4:n)?'here':'',

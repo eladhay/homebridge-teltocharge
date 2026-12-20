@@ -1,19 +1,12 @@
 'use strict'
 const {openServer,readBinding}=require('./lib/server')
 const {createMatter,deactivateMatter}=require('./lib/matter')
+const {homeValue}=require('./lib/station')
 const {simulate}=require('./lib/simulator')
 const {createHash}=require('node:crypto')
+const {eventLog}=require('./lib/logging')
 const ID='homebridge-teltocharge'
 const ALIAS='TeltoCharge'
-
-// A fresh pause is useful to Home even when we did not see the transaction
-// begin. Keep this display fallback out of authorization and write checks.
-function homeValue(state,field) {
-  if (field==='on' && state.on===null && state.inUse===false &&
-      !state.uncertain && !state.pending &&
-      ['SuspendedEVSE','SuspendedEV'].includes(state.status)) return false
-  return state[field]
-}
 
 // A bridge can allow unauthenticated accessory requests. Only a verified
 // HAP connection may send a physical command, regardless of that host option.
@@ -96,7 +89,7 @@ module.exports=function register(api) {
         .setCharacteristic(C.SerialNumber,demo?'SAMPLE':createHash('sha256').update(uid).digest('hex').slice(0,12))
       const refresh=state=>{
         on.updateValue(homeValue(state,'on') ?? unavailable())
-        used.updateValue(state.inUse ?? unavailable())
+        used.updateValue(homeValue(state,'inUse') ?? unavailable())
       }
       if (demo) {
         this.connection=simulate(refresh)
@@ -124,6 +117,7 @@ module.exports=function register(api) {
         if (config.mode==='inspect') this.log.warn('Inspection only. Authorizations are denied. Keep the car unplugged.')
       }
       const station=this.connection.station
+      const hapLog=eventLog(this.log)
       const read=field=>()=>{
         const value=homeValue(station.read(),field)
         if (value===null) throw unavailable()
@@ -134,17 +128,17 @@ module.exports=function register(api) {
         if (this.stopped || !station.manual) throw new HapStatusError(H.READ_ONLY_CHARACTERISTIC)
         if (!demo && !paired(connection)) throw new HapStatusError(H.INSUFFICIENT_AUTHORIZATION)
         try {
-          if (!demo) this.log.info(value?'Home requested Start.':'Home requested Stop.')
-          await station.write(value)
+          if (!demo) hapLog.debug(value?'Home requested Start.':'Home requested Stop.')
+          await station.write(value,()=>!this.stopped && (demo || paired(connection)))
           if (this.stopped || station.read().on!==value) throw Error('unknown')
-          if (!demo) this.log.info(value?'Session is on.':'Session is off.')
+          if (!demo) hapLog.debug(value?'Session is on.':'Session is off.')
         } catch (error) {
-          if (error.message==='unknown') this.log.warn('Session command unconfirmed. Reason '+(error.reason||'state changed')+
+          if (error.message==='unknown') hapLog.warn('Session command unconfirmed. Reason '+(error.reason||'state changed')+
             '. Authorization '+(error.auth||'none')+'. Check the car before any further action.')
-          if (error.message==='rejected') this.log.warn('The station declined the Home request.')
-          if (error.message==='unsupported') this.log.warn((value?'Start':'Stop')+
+          if (error.message==='rejected') hapLog.debug('The station declined the Home request.')
+          if (error.message==='unsupported') hapLog.warn((value?'Start':'Stop')+
             ' unsupported. Station returned '+error.reason+'. No automatic retry.')
-          if (error.message==='unconfirmed') this.log.warn('No command sent. Check connector and session status.')
+          if (error.message==='unconfirmed') hapLog.warn('No command sent. Check connector and session status.','no-command')
           if (error.message==='busy') throw new HapStatusError(H.RESOURCE_BUSY)
           if (['unsupported','rejected','unconfirmed'].includes(error.message) && station.read().inUse!==null) {
             // HAP caches the write error on the characteristic. Restore only
@@ -165,7 +159,7 @@ module.exports=function register(api) {
       // Opting in cannot change the existing HAP UUID, cache or permissions.
       if(config.mode==='manual' && config.matterOutlet===true){
         try {
-          this.matter=createMatter({api,log:this.log,config,station,uid,name,cached:this.cachedMatter,homeValue})
+          this.matter=createMatter({api,log:this.log,config,station,uid,name,cached:this.cachedMatter})
           this.matter.update(station.read(),null)
         }catch{this.log.warn('Matter unavailable. Check the child bridge configuration.')}
       }

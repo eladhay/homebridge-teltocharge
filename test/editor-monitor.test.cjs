@@ -128,6 +128,7 @@ async function modal(){
   const calls=[],timers=new Set(),nodes=new Map()
   function create(id){
     const node={
+      contains(){return false},
       addEventListener(name,fn){this[name]=fn},querySelector(){},scrollIntoView(){},setAttribute(){},removeAttribute(){},
       set innerHTML(markup){
         this.html=markup
@@ -162,6 +163,91 @@ async function modal(){
   const poll=()=>[...timers].find(t=>t.ms===5000).fn()
   return {click,poll,current,config,node:id=>nodes.get('tc-'+id),calls}
 }
+
+test('Checks and Live monitoring describe each Home On path without offering commands',async()=>{
+  const {click,poll,current,calls,node}=await modal()
+  Object.assign(current.live,{connector:'SuspendedEVSE',connectorAt:now-4000,session:false,
+    canStart:true,canStop:false,uncertain:true,displayStopped:true,sessionMismatch:true})
+  for(const screen of ['step-4','monitor']){
+    current.live.resume='new'
+    await click(screen)
+    const body=()=>node(screen==='monitor'?'meter-body':'view').html
+    function check(markup){
+      assert.match(markup,/Start available in Home · Stop unavailable/)
+      assert.match(markup,/On in Home/)
+      assert.match(markup,/Charging may start immediately/)
+      assert.match(markup,/car.*stop if needed/)
+      assert.doesNotMatch(markup,/Start, Stop and live readings are unavailable|<input/)
+      for(const [,action] of markup.matchAll(/data-action="([^"]+)"/g))
+        assert.match(action,/^(refresh|monitor|step-[345])$/)
+    }
+    check(node('view').html)
+    assert.match(node('view').html,/new session only.*may decline/)
+    assert.match(node('view').html,/unverified transaction/)
+    assert.doesNotMatch(node('view').html,/declined on this cable/)
+    current.live.resume='matched'
+    await poll()
+    check(body())
+    assert.match(body(),/declined on this cable.*new session only after.*confirms/)
+    assert.doesNotMatch(body(),/unverified transaction/)
+    delete current.live.resume
+    await poll()
+    assert.doesNotMatch(body(),/Start available|On in Home/)
+    assert.match(body(),/Start, Stop and live readings are unavailable/)
+  }
+  assert.ok(calls.every(c=>c.path==='/state'))
+})
+
+test('Checks and Live monitoring distinguish a connected charger from an unmatched session',async()=>{
+  const {click,poll,current,calls,node}=await modal()
+  const unmatched={...live,session:false,canStop:false,uncertain:true,sessionMismatch:true,connectorAt:now-4000}
+  function check(markup){
+    assert.equal(node('connection').textContent,'Connected')
+    assert.match(markup,/meter report to a known session/)
+    assert.match(markup,/Start, Stop and live readings are unavailable/)
+    assert.match(markup,/car.*stop if needed/)
+    assert.doesNotMatch(markup,/Start available|Stop available|>Off<|retry|pair again|data-action="(start|stop|meter-enable|meter-restore)"/i)
+  }
+  for(const [connector,label] of [['SuspendedEVSE','Paused by the charger'],['SuspendedEV','Paused by the car'],['Charging','Charging']]){
+    current.live={...unmatched,connector}
+    await click('step-4')
+    check(node('view').html)
+    assert.ok(node('view').html.includes('>'+connector+'<'))
+    assert.ok(node('view').html.includes(label))
+    await click('monitor')
+    const monitor=node('view').html
+    check(monitor)
+    assert.ok(monitor.includes('>'+label+'<'))
+    assert.match(monitor,/>No readings</)
+    assert.equal(meterValues(monitor).match(/—/g)?.length,6)
+    assert.doesNotMatch(meterValues(monitor),/7 kW|0 W|0 A/)
+  }
+  current.live={...unmatched,monitoring:false}
+  await poll()
+  assert.match(node('meter-body').html,/>Monitoring off</)
+  assert.equal(node('meter-enable'),undefined)
+  current.live={...unmatched,connectorAt:now-120000}
+  await poll()
+  assert.equal(node('connection').textContent,'Connected')
+  assert.match(node('meter-body').html,/Session status unknown/)
+  assert.doesNotMatch(node('meter-body').html,/reports charging|meter report to a known session/)
+  await click('step-4')
+  assert.doesNotMatch(node('view').html,/>Charging<|reports charging|meter report to a known session/)
+  current.live={...unmatched,connector:'Faulted',connectorAt:null}
+  await click('monitor')
+  assert.match(node('view').html,/>Faulted</)
+  current.live={...unmatched,at:now-15001}
+  await poll()
+  assert.equal(node('connection').textContent,'Offline')
+  assert.match(node('meter-body').html,/Session status unknown/)
+  assert.doesNotMatch(node('meter-body').html,/meter report to a known session/)
+  current.live={...live,recovered:true}
+  await poll()
+  assert.match(node('meter-body').html,/Session recovered · Stop available/)
+  assert.match(meterValues(node('meter-body').html),/7 kW/)
+  assert.doesNotMatch(node('meter-body').html,/meter report to a known session/)
+  assert.ok(calls.every(m=>m.path==='/state'))
+})
 
 test('Demo, refresh and polling never send consent. Reconnecting clears approval before either request',async()=>{
   const {click,poll,current,calls,node}=await modal()
@@ -211,4 +297,24 @@ test('A changed modal prevents a pending meter approval from reaching the worker
   await click('meter-enable')
   assert.match(node('note').textContent,/changed in another window/)
   assert.ok(calls.every(m=>m.path==='/state'))
+})
+
+test('Check the car directly when a Home command lost its reply, even if OCPP is down',()=>{
+  const {problem}=require(editor)
+  for(const unconfirmed of ['start','stop']){
+    const warning=problem({...state,live:{...live,error:'disconnected',unconfirmed}})
+    assert.match(warning,unconfirmed==='stop'?/Stop was not confirmed/:/Start was not confirmed/)
+    assert.match(warning,/vehicle/)
+    assert.match(warning,/automatically/)
+  }
+  assert.doesNotMatch(problem({...state,live:{...live,unconfirmed:'private'}}),/private/)
+})
+
+test('A verification timeout is distinct from an interrupted settings change',()=>{
+  const checked=retry=>text(meterSnapshot({...live,monitoring:false,meter:null,
+    reporting:{state:'timeout',busy:false,retry}},now))
+  assert.match(checked('waiting'),/Unverified.*check again automatically/s)
+  assert.match(checked('ended'),/ended without confirmation/)
+  assert.doesNotMatch(checked('other'),/automatically|without confirmation|other/)
+  assert.doesNotMatch(checked('waiting'),/0 W|Monitoring off/)
 })

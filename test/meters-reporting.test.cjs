@@ -81,6 +81,26 @@ function lab({record=null,onSave,onSend}={}) {
     request:action=>assert.ok(meters.request(action)),advance:(t,elapsed=t)=>{wall+=t;mono+=elapsed}}
 }
 
+test('Interrupted meter changes retain the recovery checkpoint without retrying on a late reply',()=>{
+  for(const restoring of [false,true]){
+    const f=lab({record:restoring?enabled:null})
+    f.request(restoring?'restore':'enable')
+    f.inspect(restoring?target:original)
+    f.next(restoring?write(intervalKey,original.interval):write(listKey,all))
+    const checkpoint=f.stored()
+    assert.equal(checkpoint.stage,restoring?'intervalPending':'listPending')
+    f.meters.cancelWrites()
+    f.answer({status:'Accepted'})
+    f.quiet('failed')
+    assert.deepEqual(f.stored(),checkpoint)
+    assert.equal(f.status().canRestore,true)
+    f.request('verify')
+    f.meters.cancelWrites()
+    f.inspect(partial)
+    f.quiet('unverified')
+  }
+})
+
 test('Only an explicit request can start reporting. Read back both keys independently after each change',()=>{
   const f=lab()
   f.quiet('idle')

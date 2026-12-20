@@ -290,6 +290,28 @@ async function verify(browser){
       if(extra.session)assert.doesNotMatch(text,/session is uncertain/)
       assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'mobile session status')
     }
+    for(const unconfirmed of ['start','stop']){
+      report('2','Unknown',{authenticated:false,identified:false,unconfirmed,error:'disconnected'})
+      await reload();await click('step-4')
+      const message=unconfirmed==='start'?'Start was not confirmed':'Stop was not confirmed'
+      assert.ok((await el('#tc').innerText()).includes(message))
+      await click('monitor')
+      assert.ok((await el('#tc-meter-body').innerText()).includes(message))
+      assert.equal(await el('#tc-meter-state').innerText(),'Offline')
+      assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+      assert.deepEqual(meterRequests,[])
+    }
+    for(const resume of ['new','matched']){
+      report('2','SuspendedEVSE',{resume,sessionMismatch:true,displayStopped:true,
+        session:false,pending:false,uncertain:true,canStart:true,canStop:false,nativeActive:true})
+      await reload();await click('step-4')
+      const details=await el('#tc').innerText()
+      assert.match(details,/Start available in Home/)
+      assert.match(details,resume==='new'?/new session only\. The charger may decline/:/Homebridge declined on this cable/)
+      assert.doesNotMatch(details,/End paused transaction|Start, Stop and live readings are unavailable/)
+      assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'mobile same-cable recovery')
+      await capture('recovery-'+resume)
+    }
     report('2');await reload();await click('step-1')
     await fill('name','A cancelled name');await click('stage-current')
     await reload();await click('step-1')

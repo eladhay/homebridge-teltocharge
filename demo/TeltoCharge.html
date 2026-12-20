@@ -142,8 +142,115 @@ footer{font-size:13px;color:#506467;margin-top:17px;padding:0 4px}
 </main>
 <script>
 'use strict';
-const core=(()=>{const module={exports:{}};
+const modules=Object.create(null);
+const require=name=>modules[name];
+modules['./measurements']=(()=>{const module={exports:{}};
 'use strict'
+
+const object=value=>value!==null && typeof value==='object' && !Array.isArray(value)
+const fields=new Map([
+  ['Energy.Active.Import.Register','energyWh'],['Current.Import','currentA'],
+  ['Current.Offered','offeredA'],['Temperature','temperatureC'],
+  ['Voltage','voltageV'],['Power.Active.Import','powerW']
+])
+const phases=new Set(['L1','L2','L3','N','L1-N','L2-N','L3-N','L1-L2','L2-L3','L3-L1'])
+const contexts=new Set(['Sample.Periodic','Sample.Clock','Trigger'])
+const locations=new Set(['Inlet','Outlet','Cable'])
+
+function timestamp(value) {
+  if (typeof value!=='string' || value.length>35) return NaN
+  const date=/^(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value)
+  // Date.parse normalizes some nonexistent days into the next month.
+  if (!date || +date[3]>new Date(Date.UTC(+date[1],+date[2],0)).getUTCDate()) return NaN
+  return Date.parse(value)
+}
+
+// Raw OCPP defaults apply only when omitted. The default unit is Wh, even
+// for a non-default measurand. Never guess the unit from a plausible value.
+function measurement(item) {
+  if (!object(item)) return
+  const {value,format='Raw',context='Sample.Periodic',measurand='Energy.Active.Import.Register',
+    location='Outlet',unit='Wh',phase}=item
+  const field=fields.get(measurand)
+  if (!field || format!=='Raw' || !contexts.has(context) ||
+      (phase!==undefined && !phases.has(phase)) ||
+      (!locations.has(location) && !(location==='Body' && field==='temperatureC')) ||
+      typeof value!=='string' || value.length>32 || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)) return
+  let n=Number(value)
+  if (field!=='temperatureC' && n<0) return
+  switch (field) {
+    case 'energyWh':
+      if (unit==='kWh') n*=1000
+      else if (unit!=='Wh') return
+      break
+    case 'powerW':
+      if (unit==='kW') n*=1000
+      else if (unit!=='W') return
+      break
+    case 'currentA':
+    case 'offeredA':
+      if (unit!=='A') return
+      break
+    case 'voltageV':
+      if (unit!=='V') return
+      break
+    case 'temperatureC':
+      if (phase!==undefined) return
+      if (unit==='K') n-=273.15
+      else if (unit==='Fahrenheit') n=(n-32)*5/9
+      else if (unit!=='Celsius' && unit!=='Celcius') return
+      if (n< -273.15) return
+      break
+  }
+  if (!Number.isFinite(n) || Math.abs(n)>Number.MAX_SAFE_INTEGER) return
+  return {field,phase,location,value:n===0?0:n}
+}
+
+// Evidence for the display of an already ended session only. Never publish
+// a number, recover an ID or infer zero from missing/contradictory phases.
+function stoppedSample(payload) {
+  if (!Number.isSafeInteger(payload.transactionId)) return {issue:'missing or invalid reference'}
+  if (payload.transactionId<1 || payload.transactionId>2147483647) return {issue:'reference outside issued range'}
+  if (!Array.isArray(payload.meterValue) || payload.meterValue.length!==1) return {issue:'empty or batched report'}
+  const row=payload.meterValue[0]
+  const time=timestamp(row?.timestamp)
+  if (!Number.isFinite(time)) return {issue:'invalid meter time'}
+  if (!Array.isArray(row.sampledValue) || row.sampledValue.length>128) return {issue:'invalid readings'}
+  const lines=new Set()
+  let total=false,otherLocation=false,current=false,energy
+  for (const item of row.sampledValue) {
+    if (!object(item)) return {issue:'invalid reading'}
+    if (item.measurand===undefined || item.measurand==='Energy.Active.Import.Register') {
+      const register=measurement(item)
+      if (!register || register.phase || register.location!=='Outlet' || energy!==undefined)
+        return {issue:'ambiguous import register'}
+      energy=register.value
+      continue
+    }
+    if (!['Power.Active.Import','Current.Import'].includes(item.measurand)) continue
+    const point=measurement(item)
+    if (!point) return {issue:'invalid power or current'}
+    if (point.field==='currentA') {
+      if (point.value!==0) current=true
+      continue
+    }
+    if (point.value!==0) return {issue:'nonzero active power'}
+    if (point.location!=='Outlet') otherLocation=true
+    else if (!point.phase) total=true
+    else lines.add(point.phase)
+  }
+  // Match the monitor's complete, simultaneous three-phase check.
+  if (current && energy===undefined) return {issue:'current without register'}
+  if (total || ['L1','L2','L3'].every(line=>lines.has(line))) return {time,current,energy}
+  return {issue:lines.size?'incomplete power phases':otherLocation?'no outlet power':'power absent'}
+}
+module.exports={object,fields,timestamp,measurement,stoppedSample}
+
+return module.exports})();
+modules['./station']=(()=>{const module={exports:{}};
+'use strict'
+
+const {stoppedSample}=require('./measurements')
 
 // OCPP 1.6-J subset for one connector. Transport, HomeKit and clocks are
 // injected so that the demo and the bridge exercise the same decisions.
@@ -154,6 +261,7 @@ const BOOT_SKEW_MS = 5000
 const RECOVERY_AGE = 48*60*60*1000
 const EVIDENCE_AGE = 30000
 const INSERTION_WAIT_MS = 12000
+const PAUSE_SAMPLE_MS = 45000
 const second = t => Math.floor(t/1000)*1000
 const STATUS = new Set(['Available','Preparing','Charging','SuspendedEV','SuspendedEVSE',
   'Finishing','Reserved','Unavailable','Faulted'])
@@ -182,6 +290,23 @@ function check(condition) {
   if (!condition) throw new TypeError('Invalid OCPP message')
 }
 
+// Both Home transports present the same observations. Never feed this
+// display value back into command handling or session recovery.
+function homeValue(state,field) {
+  if ((field==='on' || field==='inUse') && state.stopDisplay===true && !state.uncertain &&
+      state.pending==='stop' && state.status==='Unknown' && state.on===null && state.inUse===null) return false
+  if (field!=='on') return state[field]
+  if (state.uncertain) {
+    if (!state.pending && state.status==='Charging' && state.inUse===true && state.on===true) return true
+    if ((!state.pending || state.resuming) && state.sessionMismatch && state.displayStopped &&
+        state.status==='SuspendedEVSE' && state.inUse===false && state.on!==true) return false
+    return null
+  }
+  if (state.on===null && state.inUse===false && !state.pending &&
+      ['SuspendedEVSE','SuspendedEV'].includes(state.status)) return false
+  return state.on
+}
+
 class Station {
   constructor({serial,manual=false,allowedTags=[],allowWaitingStart=false,plugAndCharge=false,makeTag,makeTransaction,recovery,
     bindingCurrent=()=>true,
@@ -200,6 +325,11 @@ class Station {
     this.issued=saved?.issued ?? null
     this.hold=saved?.hold ?? false
     this.plugStoppedAt=saved?.stoppedAt ?? null
+    // Preserve prior ID exclusions across a restart even when a different
+    // session is active. A refusal can be acted on only at its exact Stop.
+    this.history=null
+    try { this.history=this.recovery?.readHistory?.()??null }
+    catch { this.historyFailed=true }
     this.unpluggedAt=saved?.availableAt ?? null
     this.plugFloor=this.plugStoppedAt ?? 0
     this.waitingBlocked=!!this.issued || this.hold
@@ -268,8 +398,9 @@ class Station {
     this.saveSession(candidate,null)
   }
 
-  saveSession(issued,stoppedAt,hold=false,availableAt=null) {
+  saveSession(issued,stoppedAt,hold=false,availableAt=null,keepPause=false) {
     this.meterProof=null
+    if (!keepPause) this.pauseEvidence=null
     try {
       const state={issued,stoppedAt,hold,availableAt}
       if (this.recovery?.homeTagKey && this.homeTags.size) state.homeTags=[...this.homeTags.keys()]
@@ -318,8 +449,107 @@ class Station {
       timestamp<=this.now()+BOOT_SKEW_MS && this.now()-timestamp<EVIDENCE_AGE
   }
 
+  // A meter ID alone never grants control. After a matched Stop
+  // on this cable, look for two independent zero-power observations with a
+  // newer station-side pause between them. Keep the stream identity in
+  // memory only, separate from both the active and recoverable transactions.
+  canObserveStop() {
+    const row=this.last
+    return this.nativePlug && !this.transaction && !this.issued &&
+      (!this.pending || this.pending.resume==='new') && !this.late &&
+      !this.hold && !this.blocked && !this.changingMode && !this.stationFault && !this.recoveryFailed &&
+      this.plugStoppedAt!==null && this.unpluggedAt===null &&
+      this.now()-this.plugStoppedAt<RECOVERY_AGE &&
+      row?.status==='SuspendedEVSE' && row.timestamped && !row.disputed &&
+      row.timestamp>this.plugStoppedAt && row.timestamp>=this.bootWall &&
+      row.timestamp<=row.received && this.now()>=row.received &&
+      this.now()-row.timestamp<MAX_AGE && this.clock()>=row.at && this.clock()-row.at<MAX_AGE
+  }
+
+  // A stable pair can justify asking for a dated pause. It cannot supply it.
+  // observeStop keeps a prior sample only for the same reference and register.
+  needsPauseRefresh() {
+    const b=this.pauseEvidence,prior=b?.prior
+    return !!(prior && b.energy!==undefined && b.t-prior.t>=15000 && b.at-prior.at>=15000 &&
+      this.now()>=b.received && this.now()-prior.t<PAUSE_SAMPLE_MS &&
+      this.clock()>=b.at && this.clock()-prior.at<PAUSE_SAMPLE_MS &&
+      this.meterReference && !this.transportUncertain && !this.pending && !this.paused?.active &&
+      this.canObserveStop() && this.bindingCurrent())
+  }
+
+  observeStop(p) {
+    const old=this.pauseEvidence
+    this.pauseEvidence=null
+    const now=this.now(),at=this.clock()
+    this.pauseCheck=undefined
+    if (this.transaction || this.issued || !this.nativePlug || this.plugStoppedAt===null) return
+    const {time:t,issue,current,energy}=stoppedSample(p)
+    if (!Number.isFinite(t) || t>now || !this.canObserveStop()) {
+      // A delayed stream of zeros must not undo a newer load or a gap
+      // in the evidence. Malformed reports have no trustworthy source time.
+      this.pauseFloor=Math.max(this.pauseFloor,now)
+      const row=this.last
+      const status=!row?.timestamped?'no dated pause':row.timestamp>row.received?'pause clock ahead':
+        row.timestamp<this.bootWall?'pause predates boot':!this.canObserveStop()?'pause ineligible':'dated pause'
+      this.pauseCheck=status+', '+(issue || (t>now?'meter clock ahead':'zero observed'))
+      return
+    }
+    if (t<=this.pauseFloor || t<this.last.timestamp || now-t>=PAUSE_SAMPLE_MS) {
+      this.pauseCheck=t<=this.pauseFloor?'repeated or older sample':t<this.last.timestamp?'meter predates pause':'expired sample'
+      return
+    }
+    this.pauseFloor=t
+    const same=old && old.ref===p.transactionId && now>=old.received &&
+      now-old.t<PAUSE_SAMPLE_MS && at>old.at && at-old.at<PAUSE_SAMPLE_MS
+    if (same && old.energy!==undefined && old.energy!==energy) {
+      this.pauseCheck='import register changed or missing'
+      return
+    }
+    // Keep only the last pair. An EVSE may report current while active
+    // power is zero. Require three explicit zeros and an unchanged import
+    // register over at least one reporting interval in that case.
+    const prior=same && old.energy===energy?{t:old.t,at:old.at,current:old.current}:null
+    const three=!!(prior && old.prior && now-old.prior.t<PAUSE_SAMPLE_MS &&
+      at-old.prior.at<PAUSE_SAMPLE_MS && t-old.prior.t>=15000 && at-old.prior.at>=15000)
+    const extra=current || prior?.current
+    const bracket=!!(same && old.t<this.last.timestamp && this.last.timestamp<t &&
+      old.at<this.last.at && this.last.at<at)
+    const ordered=same && (old.confirmed || bracket || (three && old.bracket))
+    const confirmed=!!(ordered && (!extra || (energy!==undefined && three)))
+    const flat=confirmed && three && energy!==undefined && (bracket || old.bracket || old.flat)
+    // A single missing 15 s sample can push the oldest of three zeros out
+    // of the window. A consistent zero may retain the *original* display
+    // deadline, never the stream, command permission or a new deadline.
+    let held=null
+    if (!confirmed && prior && energy!==undefined) {
+      const display=old.flat?old:old.held
+      if (display && now-display.t<PAUSE_SAMPLE_MS && at-display.at<PAUSE_SAMPLE_MS)
+        held={t:display.t,at:display.at}
+    }
+    this.pauseEvidence={ref:p.transactionId,t,at,received:now,confirmed,energy,current,prior,bracket,held,
+      flat,stream:flat?(old.flat?old.stream:{}):null}
+    this.pauseCheck=confirmed?(extra?'confirmed pause with flat register':'confirmed pause'):
+      held?'retaining prior display until expiry':
+      extra && !three?'zero power with current, checking register':same?'awaiting intervening pause':
+      old && old.ref!==p.transactionId?'stream changed':'first zero'
+  }
+
   meter(p) {
-    check(p.connectorId===1 && Array.isArray(p.meterValue))
+    check(p.connectorId===1)
+    // A known closing sample must not revive an ended session.
+    if (this.history?.ended.includes(p.transactionId) && Array.isArray(p.meterValue) && p.meterValue.length &&
+        p.meterValue.every(row=>when(row?.timestamp)<=this.history.stop ||
+          (Number.isFinite(when(row?.timestamp)) && Array.isArray(row.sampledValue) &&
+            row.sampledValue.length && row.sampledValue.every(v=>v?.context==='Transaction.End')))) return {}
+    if (this.pending?.resume && !this.pending.observed) {
+      const b=stoppedSample(p)
+      if (this.pending.resume!=='new' || p.transactionId!==this.pending.priorRef ||
+          b.energy!==this.pending.priorWh || !Number.isFinite(b.time) ||
+          b.time>this.now() || this.now()-b.time>=30000)
+        this.finish('unknown','meter changed during recovery')
+    }
+    this.observeStop(p)
+    check(Array.isArray(p.meterValue))
     if (p.transactionId==null) {
       this.meterProof=null
       return {}
@@ -352,6 +582,9 @@ class Station {
         !status?.timestamped || !activeStates.has(status.status) ||
         ![meter,status].every(row=>this.clock()-row.at<EVIDENCE_AGE && this.freshEvidence(row.timestamp))) return
     this.transaction={...this.issued,recovered:true}
+    // This is independent evidence of an open session, never a successful
+    // Stop. A trigger acknowledgement or a meter ID alone cannot resolve it.
+    if (this.interrupted?.tx===this.transaction.id) this.interrupted=null
     this.blocked=this.meterReference=false
     this.meterProof=null
   }
@@ -361,13 +594,32 @@ class Station {
     this.send=send
   }
 
+  // Silence never confirms a write. Revoke unused grants before waiting
+  // for a delayed pong, preserving an already observed transaction or Stop.
+  suspendWrites() {
+    this.transportUncertain=true
+    this.paused?.cancel('unknown')
+    const starting=this.pending?.type==='start' && !this.pending.observed
+    if (starting || this.late) {
+      this.grantEpoch++
+      this.late=null
+      if (starting) this.finish('unknown','heartbeat timeout')
+    }
+    this.publish()
+  }
+
   detach() {
+    this.paused?.cancel()
+    this.paused=null
+    this.pauseEvidence=null
+    this.pauseFloor=0
     if (this.transaction) this.waitingBlocked=true
     if (this.pending) this.finish('unknown','disconnected')
     this.late=null
     this.stopCheck=null
     this.meterProof=null
     this.send=null
+    this.transportUncertain=false
     this.verified=false
     this.stationFault=false
     this.stationTime=undefined
@@ -381,6 +633,25 @@ class Station {
     this.publish()
   }
 
+  // A matched StopTransaction can arrive just before the next connector
+  // report. Keep this display attached to the original pending Stop only.
+  // A failed check retires it even if the binding or clock later recovers.
+  showStoppedSession() {
+    const op=this.pending,row=op?.closing
+    if (!row) return false
+    // Binding validation can involve disk I/O. Read both clocks afterwards.
+    const bound=this.bindingCurrent()
+    const at=this.clock(),now=this.now()
+    if (op.observed && this.justStopped && !this.last && !this.transaction && !this.issued &&
+        this.verified && !this.stationFault && !this.hold && !this.blocked && !this.recoveryFailed &&
+        bound && !this.changingMode && !this.transportUncertain && !this.meterReference &&
+        at>=op.deadline-COMMAND_MS && at<op.deadline && now>=op.sentAt && now-op.sentAt<COMMAND_MS &&
+        at>=row.at && at-row.at<MAX_AGE && now>=row.received && now-row.timestamp<MAX_AGE &&
+        now>=this.plugStoppedAt) return true
+    op.closing=null
+    return false
+  }
+
   read() {
     const row=this.last
     const fresh=this.verified && row && !row.disputed && this.clock()-row.at < MAX_AGE &&
@@ -389,7 +660,12 @@ class Station {
     const usable=fresh && !this.stationFault && !badStates.has(status)
     const known=!!this.transaction
     const idle=status==='Available' || status==='Finishing'
-    const lock=!!this.pending || this.blocked || this.changingMode===true
+    const resuming=!!this.paused?.active || (this.pending?.resume==='new' && !this.pending.observed)
+    // A confirmed close is a valid Off while the fresh connector report
+    // is in flight. This does not confer permission to send Start.
+    const closed=!!(this.justStopped && !row && this.verified && !this.stationFault &&
+      !this.blocked && !this.hold && !this.recoveryFailed && this.paused?.closed)
+    const lock=!!this.pending || this.blocked || this.changingMode===true || resuming || this.transportUncertain
     // Optional single paired request while this model is withholding power.
     // This does not infer an idle transaction or allow stopping an unknown one.
     const waiting=this.allowWaitingStart && !this.waitingBlocked && status==='SuspendedEVSE' &&
@@ -398,19 +674,32 @@ class Station {
     // reported separately. No battery level is deduced from a wallbox.
     let on=known || status==='Charging'
     if (!usable || (idle && known) || (!on && (this.blocked || (activeStates.has(status) &&
-        !(status==='SuspendedEVSE' && row.afterStop))))) on=null
+        !(status==='SuspendedEVSE' && row.afterStop && !this.meterReference))))) on=null
+    const sessionMismatch=!!(usable && this.meterReference && !known && !this.issued &&
+      (!this.pending || resuming) && activeStates.has(status))
+    const proof=this.pauseEvidence
+    const display=proof?.confirmed?proof:proof?.held
+    const displayStopped=!!(sessionMismatch && display && this.canObserveStop() &&
+      this.now()>=proof.received && this.now()-display.t<PAUSE_SAMPLE_MS &&
+      this.clock()>=proof.at && this.clock()-display.at<PAUSE_SAMPLE_MS && this.bindingCurrent())
+    const resume=displayStopped && proof.confirmed && !lock && !this.unsupportedStart ? this.paused?.ready() : undefined
     return {
       status:this.stationFault ? 'Faulted' : status,
-      on, inUse:usable ? status==='Charging' : null,
-      canStart:!!(usable && this.manual && !lock && !known && !this.issued && !this.hold && this.bindingCurrent() &&
+      sessionMismatch,displayStopped,
+      ...(this.showStoppedSession()?{stopDisplay:true}:{}),
+      ...(resume?{resume}:{}),
+      on:closed?false:on, inUse:closed?false:usable ? status==='Charging' : null,
+      canStart:!!resume || !!(usable && this.manual && !lock && !known && !this.issued && !this.hold && this.bindingCurrent() &&
         !this.unsupportedStart && !this.meterReference && !(this.nativePlug && this.needsStatusRefresh) &&
         (status==='Preparing' || waiting || (status==='Finishing' && (row.afterStop || this.nativePlug)) ||
           (row.afterStop && this.nativePlug && status==='SuspendedEVSE'))),
       // Failed native reads must never grant Start. A known current session
       // can still be stopped by the paired owner after a profile change.
-      canStop:!!(usable && this.manual && !this.pending && !this.blocked && known &&
+      canStop:!!(usable && this.manual && !this.pending && !this.blocked && !this.transportUncertain && known &&
         (!this.changingMode || this.nativeReadFailed) && !this.transaction.unsupportedStop && !idle),
-      pending:this.pending?.type || null,
+      pending:this.pending?.type || (resuming?'start':null),
+      ...(this.interrupted?{unconfirmed:this.interrupted.type}:{}),
+      ...(resuming?{resuming:true}:{}),
       // A suspended car can still have a transaction that this bridge
       // cannot stop. Don't let Home turn this ambiguity into a normal Off.
       uncertain:this.blocked || this.hold || (!known && (!!this.issued ||
@@ -439,7 +728,7 @@ class Station {
     // Home's request can expire before the wallbox starts the accepted
     // transaction. Keep only the original one-use tag on this connection.
     // No timeout, recovery or retry code sends a command.
-    if (!p.observed && p.accepted && p.type==='start' &&
+    if (!p.observed && p.accepted && p.type==='start' && !p.resume &&
         this.clock()<p.until && this.read().status!=='Unknown') {
       this.late={tag:p.tag,until:p.until}
     }
@@ -449,9 +738,14 @@ class Station {
 
   // A command has exactly one send site and one deadline. Never infer that
   // power flows from a successful WebSocket send or an Accepted result.
-  async write(value) {
+  async write(value,authorized=()=>true) {
     this.tick()
     if (!this.manual || typeof value!=='boolean') throw Error('disabled')
+    if (this.paused?.active) {
+      if (value) throw Error('busy')
+      this.paused.cancel()
+      throw Error('unconfirmed')
+    }
     // Off revokes a pending grant even before the charger gives us a
     // transaction to stop. Never claim the car stopped in that case.
     if (!value && (this.pending?.type==='start' || this.late)) {
@@ -467,6 +761,19 @@ class Station {
     const state=this.read()
     if (value===state.on && !state.uncertain) return
     if (value ? !state.canStart : !state.canStop) throw Error('unconfirmed')
+    const deadline=this.clock()+COMMAND_MS
+    if (value && state.resume)
+      return this.paused.begin(state.resume,deadline,authorized)
+    return this.command(value,deadline)
+  }
+
+  command(value,deadline,resume,authorized=()=>true) {
+    const state=this.read()
+    if (!authorized() || this.clock()>=deadline || this.pending ||
+        (value?!state.canStart:!state.canStop) || state.resume!==(resume==='new'?'new':undefined))
+      throw Error('unconfirmed')
+    const priorRef=resume==='new'?this.pauseEvidence?.ref:undefined
+    const priorWh=resume==='new'?this.pauseEvidence?.energy:undefined
     const type=value ? 'start' : 'stop'
     const tag=value ? this.makeTag() : undefined
     if (value) {
@@ -476,7 +783,8 @@ class Station {
       remember(this.homeTags,key,true)
       if (this.recovery?.homeTagKey) {
         // Permissions or the age of the last report may change during fsync.
-        if (!this.saveSession(null,this.plugStoppedAt,false,this.unpluggedAt) || !this.read().canStart) {
+        if (!this.saveSession(null,this.plugStoppedAt,false,this.unpluggedAt,resume==='new') ||
+            !this.read().canStart || this.clock()>=deadline || !authorized()) {
           this.publish()
           throw Error('unconfirmed')
         }
@@ -487,11 +795,15 @@ class Station {
     const frame=[2,'home-'+(++this.counter),value?'RemoteStartTransaction':'RemoteStopTransaction',
       value?{connectorId:1,idTag:tag}:{transactionId:tx}]
     return new Promise((resolve,reject)=>{
-      const deadline=this.clock()+COMMAND_MS
-      const timer=setTimeout(()=>this.timeout(),COMMAND_MS)
-      this.pending={type,tag,tx,id:frame[1],resolve,reject,timer,deadline,accepted:false,observed:false,
-        until:this.clock()+AUTH_WINDOW_MS}
+      const timer=setTimeout(()=>this.timeout(),Math.max(0,deadline-this.clock()))
+      const op=this.pending={type,tag,tx,id:frame[1],resolve,reject,timer,deadline,accepted:false,observed:false,
+        resume,priorRef,priorWh,authorized,sentAt:this.now(),until:this.clock()+AUTH_WINDOW_MS}
       this.publish()
+      if (this.pending!==op) return
+      if (this.transportUncertain) return this.finish('unconfirmed','heartbeat timeout')
+      if (resume && (!this.bindingCurrent() || !authorized() || this.clock()>=deadline))
+        return this.finish('unconfirmed','recovery expired before send')
+      op.attempted=true
       try { this.send(frame) } catch { this.finish('unknown','send failed') }
     })
   }
@@ -501,7 +813,12 @@ class Station {
     if (!p) return
     clearTimeout(p.timer)
     this.pending=null
-    if (error==='unknown') this.blocked=!p.observed
+    if (error==='unknown') {
+      this.blocked=!p.observed
+      // Retain an observation to reconcile across sockets, never a request,
+      // callback or authorization. The ordinary recovery record owns the ID.
+      if (p.attempted && !p.observed) this.interrupted={type:p.type,tx:p.tx}
+    }
     this.publish()
     if (error) p.reject(Object.assign(Error(error),{reason,auth:p.auth||'none'}))
     else p.resolve()
@@ -564,6 +881,8 @@ class Station {
     const error=code=>[4,id,code,'',{}]
     let reply
     if (action==='BootNotification') {
+      this.pauseEvidence=null
+      this.pauseFloor=0
       if (this.transaction) this.waitingBlocked=true
       this.bootAt=this.clock()
       this.bootWall=this.now()
@@ -603,6 +922,7 @@ class Station {
       } catch (e) {
         if (!(e instanceof TypeError)) throw e
         if (['StatusNotification','StartTransaction','StopTransaction'].includes(action)) {
+          this.pauseEvidence=null
           this.grantEpoch++
           this.meterProof=null
           this.initialStatus=false
@@ -661,8 +981,13 @@ class Station {
 
   allowed(tag,start) {
     const state=this.read()
+    const requested=this.pending?.type==='start' && this.pending.tag===tag
+    if (this.paused?.active || (requested && this.pending.resume &&
+        (!this.pending.authorized() || this.clock()>=this.pending.deadline ||
+        (start && when(start.timestamp)<second(this.pending.sentAt))))) return false
     if (!this.verified || !this.manual || !this.bindingCurrent() || this.stationFault || this.transaction || this.issued ||
-        this.hold || this.meterReference || this.changingMode || (this.nativePlug && this.needsStatusRefresh) ||
+        this.hold || (this.meterReference && !(requested && this.pending.resume==='new')) ||
+        this.changingMode || (this.nativePlug && this.needsStatusRefresh) ||
         badStates.has(state.status) || state.status==='Available') return false
     // A cancelled Home tag must never come back as a native plug-in ID.
     const key=this.recovery?.homeTagKey?.(tag) ?? tag
@@ -681,6 +1006,10 @@ class Station {
   }
 
   handle(action,p,heldAt) {
+    // A new transaction or meter message may already describe a different
+    // state. Exact retries were handled by the receipt cache above.
+    if (this.pending?.closing && ['StartTransaction','StopTransaction','MeterValues'].includes(action))
+      this.pending.closing=null
     switch (action) {
       case 'Heartbeat': return {currentTime:this.iso()}
       case 'StatusNotification': return this.status(p)
@@ -709,10 +1038,14 @@ class Station {
     const status=p.errorCode==='NoError' ? p.status : 'Faulted'
     if (p.connectorId===0) {
       if (this.stationTime!==undefined && timestamp<this.stationTime) return {}
+      // Whole-second device timestamps can tie a delayed poll with a fault.
+      // Undated events on this socket continue to use arrival order.
+      if (this.stationFault && p.timestamp!==undefined && timestamp===this.stationTime && status==='Available') return {}
       const prior=this.stationFault
       this.stationTime=timestamp
       this.stationFault=status!=='Available'
       if (this.stationFault || prior) {
+        this.pauseEvidence=null
         this.grantEpoch++
         this.retireReceipt()
         this.meterProof=null
@@ -725,9 +1058,14 @@ class Station {
       return {}
     }
     if (this.stationFault || timestamp<this.lastEvent) return {}
+    if (this.last?.status==='Faulted' && p.timestamp!==undefined && timestamp===this.last.timestamp) return {}
     if (!this.transaction && this.issued?.verifyAfter!==undefined &&
         timestamp<=this.issued.verifyAfter && !badStates.has(status)) return {}
+    if (this.pending?.resume && !this.pending.observed &&
+        (status==='Charging' || status==='SuspendedEV' || badStates.has(status)))
+      this.finish('unknown','connector changed during recovery')
     const row={at:this.clock(),received:this.now(),timestamp,status,timestamped:p.timestamp!==undefined}
+    if (status!=='SuspendedEVSE' || !row.timestamped || timestamp>this.now()) this.pauseEvidence=null
     if ((status==='Finishing' && this.transaction?.recovered) ||
         (status==='Available' && timestamp===this.lastEvent &&
          (this.transaction || (this.issued && activeStates.has(this.last?.status))))) {
@@ -739,6 +1077,7 @@ class Station {
     if (this.stopCheck && this.stopCheck.tx===this.transaction?.id &&
         activeStates.has(status) && timestamp>this.stopCheck.since) {
       this.blocked=false
+      if (this.interrupted?.tx===this.stopCheck.tx) this.interrupted=null
       this.stopCheck=null
     }
     // Keep both observations on this connection only. No change to the
@@ -786,6 +1125,7 @@ class Station {
       this.meterReference=false
       if (this.pending && (this.pending.type==='start' || !this.pending.observed)) this.finish('unknown','connector available')
       this.transaction=this.stopCheck=null
+      this.interrupted=null
       this.blocked=false
       const unplugged=this.plugStoppedAt!==null && timestamp>=this.plugStoppedAt
       if (this.issued || this.hold || (unplugged && this.unpluggedAt===null))
@@ -809,11 +1149,17 @@ class Station {
   }
 
   start(p,heldAt) {
+    this.pauseEvidence=null
     this.waitingBlocked=true
     check(validStart(p) && this.validTag(p.idTag))
     const t=when(p.timestamp)
     const key=eventKey(p)
+    if (this.pending?.resume && !this.pending.observed && this.pending.tag!==p.idTag)
+      this.finish('unknown','another transaction during recovery')
     if (this.matchesReceipt(p)) return {transactionId:this.issued.id,idTagInfo:info(true)}
+    const refused=this.history?.refused
+    if (refused && refused.key===this.receipt(refused.id,p))
+      return {transactionId:refused.id,idTagInfo:info(false)}
     if (this.transactions.has(key)) {
       const previous=this.transactions.get(key)
       return this.liveReceipt(previous) ? previous :
@@ -823,12 +1169,29 @@ class Station {
     const current=heldAt!==undefined ? native && this.heldInsertion(heldAt,t) :
       native ? t>=this.plugFloor && this.now()-t<AUTH_WINDOW_MS &&
         t<=this.now()+BOOT_SKEW_MS : t>=this.boundary
-    const id=this.makeTransaction()
-    const valid=this.allowed(p.idTag,p) && !this.transaction && current &&
+    let id=this.makeTransaction()
+    // Never assign a new session the ID of a known earlier one.
+    if (this.recovery?.saveHistory) {
+      const occupied=n=>this.history?.ended.includes(n) || n===refused?.id ||
+        n===this.pending?.priorRef || n===this.transaction?.id || n===this.issued?.id
+      for(let i=0;i<10 && occupied(id);i++)id=this.makeTransaction()
+      check(!occupied(id))
+    }
+    let valid=this.allowed(p.idTag,p) && !this.transaction && current &&
       t<=this.now()+30000 && this.now()-t<MAX_AGE &&
       (!this.pending || this.pending.tag===p.idTag) &&
-      this.saveSession({id,t,unsupportedStop:false,receipt:this.receipt(id,p)},null)
+      this.saveSession({id,t,unsupportedStop:false,receipt:this.pending?.resume?undefined:this.receipt(id,p)},null)
+    // A synchronous durability write can cross the original command
+    // deadline. Never return a late authorization or replay that receipt.
+    if (valid && this.pending?.resume && (this.clock()>=this.pending.deadline ||
+        !this.bindingCurrent() || !this.pending.authorized())) {
+      valid=false
+      this.saveSession(null,this.plugStoppedAt,true)
+      this.finish('unknown','recovery expired during persistence')
+    }
     const result={transactionId:id,idTagInfo:info(valid)}
+    if (!valid && native && current && heldAt===undefined)
+      this.paused?.declined(id,p,t)
     remember(this.transactions,key,result)
     if (valid) {
       this.unsupportedStart=false
@@ -838,6 +1201,7 @@ class Station {
       this.lastEvent=Math.max(this.lastEvent,t)
       this.late=this.stopCheck=null
       this.transaction={id,t,result}
+      this.interrupted=null
       this.blocked=false
       if (this.pending?.type==='start') this.pending.observed=true
     }
@@ -849,7 +1213,42 @@ class Station {
     const t=when(p.timestamp)
     check(Number.isFinite(t))
     const known=this.transaction || this.issued
+    if (this.pending?.resume && !this.pending.observed)
+      this.finish('unknown','station stopped during recovery')
+    if (!known && this.paused?.ended(p,t)) {
+      this.last=null
+      return this.recordStop(t,p.transactionId)
+    }
     if (p.transactionId!==known?.id || t<known.t || t>this.now()+30000) return {}
+    // Keep the prior freshness bounds only for an end matching the active
+    // transaction and an already accepted Home Stop. The charger may round
+    // its timestamps to whole seconds. The next status still gates confirm().
+    const op=this.pending,row=this.last
+    if (op?.type==='stop' && op.accepted && op.tx===p.transactionId && this.transaction &&
+        row?.timestamped && !row.disputed && activeStates.has(row.status) &&
+        row.timestamp>=this.transaction.t && row.timestamp<=row.received &&
+        t>=row.timestamp && t>=second(op.sentAt) && t<=this.now() &&
+        (p.reason===undefined || p.reason==='Remote')) op.closing=row
+    return this.recordStop(t,p.transactionId)
+  }
+
+  // A paired On may close only the exact refusal the bridge recorded.
+  // Require both the correlated Accepted and a matching StopTransaction.
+  closeReportedPause(t,id) {
+    if (!this.nativePlug || !this.bindingCurrent() || !this.meterReference ||
+        this.transaction || this.issued || this.hold || this.pending || this.late ||
+        this.blocked || this.changingMode || this.stationFault || this.recoveryFailed ||
+        this.plugStoppedAt===null || this.unpluggedAt!==null || !Number.isFinite(t) ||
+        t<=this.plugStoppedAt || id!==this.history?.refused?.id ||
+        !['SuspendedEVSE','Finishing'].includes(this.read().status))return false
+    this.last=null
+    this.recordStop(t,id)
+    this.publish()
+    return !this.recoveryFailed
+  }
+
+  recordStop(t,transactionId) {
+    if (this.interrupted?.tx===transactionId) this.interrupted=null
     this.grantEpoch++
     this.transaction=null
     this.boundary=this.lastEvent=Math.max(this.lastEvent,t)
@@ -864,18 +1263,32 @@ class Station {
       else this.last=null
     }
     this.saveSession(null,this.plugStoppedAt,false,this.last?.status==='Available'?this.last.timestamp:null)
+    if (this.recovery?.saveHistory) {
+      const ended=[...new Set([transactionId,this.history?.refused?.id,...(this.history?.ended??[])])]
+        .filter(Number.isSafeInteger).slice(0,8)
+      this.storeHistory({stop:this.plugStoppedAt,ended,refused:null})
+    }
     this.blocked=false
     if (this.last?.status==='Finishing') this.last.afterStop=true
     if (activeStates.has(this.last?.status)) this.last=null
-    if (this.pending?.type==='stop' && p.transactionId===this.pending.tx) this.pending.observed=true
+    if (this.pending?.type==='stop' && transactionId===this.pending.tx) this.pending.observed=true
     else this.finish('unknown','unexpected stop')
     return {}
   }
+
+  storeHistory(entry) {
+    try {
+      this.recovery.saveHistory(entry)
+      this.history=entry
+    } catch {
+      this.history=null
+      this.historyFailed=true
+    }
+  }
 }
-module.exports={Station}
+module.exports={Station,homeValue}
 
 return module.exports})();
-const require=()=>core;
 const {simulate}=(()=>{const module={exports:{}};
 'use strict'
 const {Station}=require('./station')

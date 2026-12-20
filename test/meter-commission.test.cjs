@@ -146,8 +146,29 @@ function controller({saved,request,session}){
     {key:'MeterValueSampleInterval',readonly:false,value:session?'15':'3600'},
     {key:'MeterValuesSampledData',readonly:false,value:session?names:'Energy.Active.Import.Register'}
   ]}])
-  return {monitor,outgoing,invalidate(){current=false},transition(next){status=next}}
+  return {monitor,outgoing,station,invalidate(){current=false},transition(next){status=next}}
 }
+
+test('A heartbeat delay cancels planned meter changes even when a competing operation is busy',()=>{
+  const {monitor,outgoing,station}=controller({request:'enable',session:false})
+  assert.equal(monitor.busy,true)
+  station.transportUncertain=true
+  monitor.tick(true)
+  assert.equal(monitor.busy,false)
+  station.transportUncertain=false
+  monitor.tick(false)
+  assert.equal(monitor.read().reporting.state,'failed')
+  assert.deepEqual(outgoing,[])
+})
+test('A heartbeat delay cannot consume a new reporting request',()=>{
+  let count=0
+  const station={verified:true,transportUncertain:true,read:()=>({status:'Available',inUse:false})}
+  const meterStore={beginMeter(){},loadMeterRecord:()=>null,takeMeterRequest(){count++}}
+  const monitor=createMonitor({manual:true,meterStore,bindingCurrent:()=>true},station,()=>assert.fail('No traffic'))
+  monitor.boot()
+  monitor.tick(false)
+  assert.equal(count,0)
+})
 
 test('A cached session can supply meter data only after verification, while active and bound',()=>{
   const saved={list:'Energy.Active.Import.Register',interval:'3600',stage:'enabled'}
@@ -174,4 +195,122 @@ test('A connector that starts charging without a transaction during the settings
   monitor.tick(false)
   assert.equal(monitor.read().reporting.state,'failed')
   assert.deepEqual(outgoing,[])
+})
+
+function timedMonitor(t){
+  t.mock.timers.enable({apis:['Date'],now:1800000000000})
+  let current=true,request=null,saved={list:'Energy.Active.Import.Register',interval:'3600',stage:'enabled'}
+  const outgoing=[],saves=[]
+  const station={verified:true,clock:()=>Date.now(),bootWall:Date.now()-8000,transaction:{id:7,t:Date.now()-9000},
+    read:()=>({status:'SuspendedEV',inUse:false})}
+  const meterStore={beginMeter(){},loadMeterRecord:()=>saved,
+    takeMeterRequest(){const r=request;request=null;return r},saveMeterRecord:r=>{saves.push(r);saved=r}}
+  const monitor=createMonitor({manual:true,meterStore,bindingCurrent:()=>current},station,f=>outgoing.push(f))
+  monitor.boot()
+  const tick=(ms,busy=false)=>{t.mock.timers.tick(ms);monitor.tick(busy)}
+  const reply=(i=0,list=names)=>monitor.receive([3,outgoing[i][1],{configurationKey:[
+    {key:'MeterValueSampleInterval',readonly:false,value:'15'},
+    {key:'MeterValuesSampledData',readonly:false,value:list}
+  ]}])
+  function zero(id=7) {
+    const meterValue=[{timestamp:new Date().toISOString(),sampledValue:[
+      {value:'0',measurand:'Power.Active.Import',unit:'W'}]}]
+    monitor.receive([2,'m','MeterValues',{connectorId:1,transactionId:id,meterValue}],[3,'m',{}])
+  }
+  tick(1)
+  return {outgoing,saves,monitor,tick,station,reply,zero,revoke(){current=false},
+    remove(){saved=null},restore(){request='restore'}}
+}
+
+test('A paused session recovers measured zero only after a fresh verification response and new sample',t=>{
+  const {outgoing,saves,monitor,tick,reply,zero}=timedMonitor(t)
+  t.mock.timers.tick(12001)
+  reply() // receive can notice a timeout before the next timer tick
+  zero()
+  tick(4999)
+  assert.equal(monitor.read().reporting.state,'timeout')
+  assert.equal(monitor.read().reporting.retry,'waiting')
+  assert.equal(outgoing.length,1)
+  tick(1)
+  assert.equal(outgoing.length,2)
+  assert.notEqual(outgoing[0][1],outgoing[1][1])
+  reply();zero()
+  assert.equal(monitor.read().meter,null)
+  reply(1)
+  assert.equal(monitor.read().reporting.state,'enabled')
+  assert.equal(monitor.read().meter,null)
+  zero(8)
+  assert.equal(monitor.read().meter,null)
+  zero()
+  assert.equal(monitor.read().meter.powerW,0)
+  tick(45000)
+  assert.equal(monitor.read().meter,null)
+  assert.deepEqual(outgoing.map(f=>f[2]),['GetConfiguration','GetConfiguration'])
+  assert.deepEqual(saves,[])
+})
+
+test('Only three read-only retries per boot, with backoff and priority for foreground work',t=>{
+  const {monitor,station,outgoing,tick,saves}=timedMonitor(t)
+  for(const [index,delay] of [5000,15000,45000].entries()){
+    tick(12000)
+    tick(delay-1)
+    assert.equal(outgoing.length,index+1)
+    station.transportUncertain=true
+    tick(1)
+    station.transportUncertain=false
+    tick(1000,true)
+    assert.equal(outgoing.length,index+1)
+    tick(1000)
+    assert.equal(outgoing.length,index+2)
+  }
+  for(let i=0;i<300;i++)tick(1000)
+  assert.equal(monitor.read().reporting.state,'timeout')
+  assert.equal(monitor.read().reporting.retry,'ended')
+  assert.deepEqual(outgoing.map(f=>f[2]),Array(4).fill('GetConfiguration'))
+  assert.deepEqual(saves,[])
+})
+for(const reason of ['revoked','removed','restore','conflict','unsupported','new boot']){
+  test('Meter verification retries stop after '+reason,t=>{
+    const f=timedMonitor(t)
+    f.tick(12001)
+    if(reason==='revoked')f.revoke()
+    if(reason==='removed')f.remove()
+    if(reason==='restore')f.restore()
+    if(reason==='new boot')f.monitor.boot()
+    f.tick(5000)
+    if(reason==='revoked'||reason==='removed'){
+      assert.equal(f.outgoing.length,1)
+    }else{
+      assert.equal(f.outgoing.length,2)
+      if(reason==='restore')assert.equal(f.saves[0]?.restoring,true)
+      if(reason==='new boot')f.reply(1)
+      if(reason==='unsupported')f.monitor.receive([4,f.outgoing[1][1],'NotSupported','',{}])
+      if(reason==='conflict')f.reply(1,'Current.Import')
+    }
+    for(let i=0;i<200;i++)f.tick(1000)
+    assert.equal(f.outgoing.length,['revoked','removed'].includes(reason)?1:2)
+    assert.ok(f.outgoing.every(frame=>frame[2]==='GetConfiguration'))
+    if(reason!=='restore')assert.deepEqual(f.saves,[])
+    else assert.equal(f.monitor.read().reporting.retry,undefined)
+  })
+}
+
+test('Checks receives only the two fixed unconfirmed command names, including while disconnected',t=>{
+  const {report,state}=fixture(t)
+  for(const unconfirmed of ['start','stop','other',{id:888},'<b>start</b>']){
+    report({unconfirmed,identified:false,authenticated:false,session:false,error:'disconnected'})
+    const live=state().live
+    assert.equal(live.unconfirmed,['start','stop'].includes(unconfirmed)?unconfirmed:undefined)
+    assert.doesNotMatch(JSON.stringify(live),/888|<b>/)
+  }
+})
+
+test('Meter retry notices require an allowlisted read outcome and a timeout',t=>{
+  const {report,state}=fixture(t)
+  for(const retry of ['waiting','ended','PRIVATE']){
+    report({reporting:{state:'timeout',retry}})
+    assert.equal(state().live.reporting.retry,retry==='PRIVATE'?undefined:retry)
+    report({reporting:{state:'enabled',retry}})
+    assert.equal(state().live.reporting.retry,undefined)
+  }
 })
