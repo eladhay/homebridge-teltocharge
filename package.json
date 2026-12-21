@@ -1,6 +1,6 @@
 {
   "name": "homebridge-teltocharge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "displayName": "TeltoCharge – OCPP EV Charger",
   "repository": {
     "type": "git",
@@ -9,6 +9,10 @@
   "homepage": "https://github.com/eladhay/homebridge-teltocharge#readme",
   "bugs": {
     "url": "https://github.com/eladhay/homebridge-teltocharge/issues"
+  },
+  "funding": {
+    "type": "paypal",
+    "url": "https://paypal.me/eladhay"
   },
   "author": {
     "name": "Elad Hayun (eladhay)",

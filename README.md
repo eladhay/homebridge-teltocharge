@@ -5,7 +5,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. One wallbox connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**0.3.0** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
+**0.3.1** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
 
 **Existing owners can keep their setup.** The display name changed. The package remains `homebridge-teltocharge`, the platform is still `TeltoCharge` and the accessory identities stay the same. Keep your child bridge, settings and pairings. The public 0.2.2 installer does not include the experimental profile.
 
@@ -259,6 +259,10 @@ The 0.3.0 test suite includes synthetic OCPP clients with different authorizatio
 Scheduled wake and physical power loss remain untested. This is an independent implementation of part of OCPP 1.6J. It is unaffiliated with Teltonika, Apple, Homebridge and HOOBS.
 
 [Teltonika EVC1 firmware notes](https://wiki.teltonika-energy.com/view/Firmware) · [Default ID](https://wiki.teltonika-energy.com/view/Release_note_v1.10.7) · [OCPP security](https://openchargealliance.org/ocpp-info-whitepapers/ocpp-1-6-security-whitepaper-4th-edition/)
+
+## Support development
+
+If TeltoCharge is useful to you, you can [support its development on PayPal](https://paypal.me/eladhay). Contributions are optional.
 
 ## License
 

@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.1
+
+- You can now support development through PayPal using the Donate heart in Homebridge UI or the Sponsor button on GitHub. Contributions are optional. Charger controls, settings and pairing are unchanged.
+
 ## 0.3.0
 
 - Look for **TeltoCharge – OCPP EV Charger** in Homebridge. The package name, platform alias, EVC121 settings and existing outlet identities remain unchanged.
