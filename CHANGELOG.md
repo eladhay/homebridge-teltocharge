@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.2
+
+- The Donate heart in Homebridge UI and the Sponsor button on GitHub now offer GitHub Sponsors and Ko-fi alongside PayPal. Contributions remain optional. Charger controls, settings and pairing are unchanged.
+
 ## 0.3.1
 
 - You can now support development through PayPal using the Donate heart in Homebridge UI or the Sponsor button on GitHub. Contributions are optional. Charger controls, settings and pairing are unchanged.

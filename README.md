@@ -5,7 +5,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. One wallbox connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**0.3.1** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
+**0.3.2** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
 
 **Existing owners can keep their setup.** The display name changed. The package remains `homebridge-teltocharge`, the platform is still `TeltoCharge` and the accessory identities stay the same. Keep your child bridge, settings and pairings. The public 0.2.2 installer does not include the experimental profile.
 
@@ -262,7 +262,7 @@ Scheduled wake and physical power loss remain untested. This is an independent i
 
 ## Support development
 
-If TeltoCharge is useful to you, you can [support its development on PayPal](https://paypal.me/eladhay). Contributions are optional.
+If TeltoCharge is useful to you, you can support its development through [PayPal](https://paypal.me/eladhay), [GitHub Sponsors](https://github.com/sponsors/eladhay), or [Ko-fi](https://ko-fi.com/eladhay). Contributions are optional.
 
 ## License
 

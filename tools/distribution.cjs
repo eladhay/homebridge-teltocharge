@@ -23,7 +23,7 @@ function distribution(pkg) {
     return 'preview'
   }
   assert.equal(Object.hasOwn(pkg,'private'),false)
-  assert.equal(pkg.version,'0.3.1')
+  assert.equal(pkg.version,'0.3.2')
   assert.deepEqual(pkg.publishConfig,{access:'public',registry:'https://registry.npmjs.org/'})
   return 'release'
 }
