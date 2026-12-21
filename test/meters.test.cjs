@@ -190,3 +190,17 @@ test('Wall time, monotonic receipt age and first receipt each bound freshness ev
   report(row(1,power('100')))
   assert.equal(read().powerW,100)
 })
+
+test('A zero total cannot mask three complete phases reporting imported power',()=>{
+  const {report,read}=fixture()
+  report(row(0,power('0'),power('101','L1'),power('117','L2'),power('109','L3'),{value:'900'}))
+  assert.equal(read().powerW,null)
+  assert.equal(read().energyWh,900)
+})
+
+test('A contradictory single phase also prevents a total zero on the same outlet',()=>{
+  const {report,read}=fixture()
+  report(row(0,power('0'),power('505','L1')))
+  assert.equal(read().powerW,null)
+  assert.equal(read().phases.L1.powerW,505)
+})

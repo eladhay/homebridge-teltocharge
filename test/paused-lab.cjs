@@ -20,22 +20,25 @@ function fixture(station,options={}){
   s.now=()=>startTime+elapsed
   s.clock=()=>elapsed
   s.bindingCurrent=()=>allowed
-  s.recovery={loadHistory:stop=>history?.stop===stop?history:null,
+  s.recovery={readHistory:()=>history,loadHistory:stop=>history?.stop===stop?history:null,
     saveHistory:value=>{history=value},receipt:(id,p)=>id+'-'+p,homeTagKey:t=>t.toUpperCase(),
     save:v=>{saved=v;if(v.issued && s.pending?.resume)elapsed+=options.slow||0}}
   s.defaultIdCurrent=()=>true
-  const send=frame=>sent.push(frame)
-  s.attach(send)
-  const driver=s.paused=pausedRecovery({manual:true,allowDefaultId:true,nativeNoAuth:true},s,send,
-    {debug:line=>logs.push(line),info:line=>logs.push(line)},{snapshot:()=>({state:'verified',verified:true,value:'2'})})
+  function connect(){
+    const send=frame=>sent.push(frame)
+    s.attach(send)
+    s.paused=pausedRecovery({manual:true,allowDefaultId:true,nativeNoAuth:true},s,send,
+      {debug:line=>logs.push(line),info:line=>logs.push(line)},{snapshot:()=>({state:'verified',verified:true,value:'2'})})
+  }
+  connect()
   function receive(frame){
     const replay=frame[0]===2 && s.replies.has(frame[1])
     const reply=s.receive(frame)
-    driver.receive(frame,reply,replay)
+    s.paused?.receive(frame,reply,replay)
     return reply?.[2]
   }
   const call=(a,p)=>receive([2,'x'+(++seq),a,p])
-  const tick=(n=1000)=>{elapsed+=n;s.tick();driver.tick(false)}
+  const tick=(n=1000)=>{elapsed+=n;s.tick();s.paused?.tick(false)}
   const status=(status='SuspendedEVSE')=>call('StatusNotification',{connectorId:1,status,errorCode:'NoError',timestamp:s.iso()})
   const start=(idTag='DEFAULT')=>call('StartTransaction',{connectorId:1,idTag,meterStart:120,timestamp:s.iso()})
   const stop=(transactionId=302)=>call('StopTransaction',{transactionId,meterStop:120,timestamp:s.iso()})
@@ -56,15 +59,15 @@ function fixture(station,options={}){
   assert.equal(start().idTagInfo.status,'Accepted')
   status('SuspendedEV');tick()
   stop(301);tick();status('Preparing');tick()
-  if(!options.legacy)assert.equal(start().idTagInfo.status,'Invalid')
-  else s.history=history=null
+  if(options.legacy)s.history=history=null
+  else if(!options.stoppedOnly)assert.equal(start().idTagInfo.status,'Invalid')
   tick();status();tick();sample()
   tick(16000);sample();tick();status();tick(15000);sample();tick()
-  if(!options.legacy){
+  if(!options.legacy && !options.stoppedOnly){
     assert.equal(sent.at(-1)?.[3].key[0],'StopTransactionOnInvalidId')
     if(!options.unanswered)cfg(options.policy??'0')
   }
   return {s,actions,sent,call,tick,cfg,ack,sample,start,stop,status,reply,boot,
-    logs,revoke:()=>{allowed=false},lose:()=>{history=null},get saved(){return saved}}
+    logs,connect,revoke:()=>{allowed=false},lose:()=>{history=null},get saved(){return saved}}
 }
 module.exports={fixture}

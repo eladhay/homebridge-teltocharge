@@ -25,7 +25,7 @@ To check an existing Homebridge 1.11.4 integration on Node 22 or 24, repeat the 
 | Command | What it does |
 | --- | --- |
 | `node --test test/station.test.cjs` | Exercises the charging state machine without a network listener. |
-| `node --test test/diagnostics.test.cjs test/start-restart-wire.test.cjs` | Checks boot ordering, repeated pre-boot requests and fixed probe budgets over simulated time and loopback TLS. |
+| `node --test test/diagnostics.test.cjs test/start-restart-wire.test.cjs` | Checks boot ordering, passive registration, early requests and liveness over simulated time and loopback TLS. |
 | `node --test test/refresh-home.test.cjs test/stop-display.test.cjs test/paused-home.test.cjs test/matter.test.cjs` | Exercises lost reports, tied fault timestamps, the gap after Stop and delayed host updates. Checks that display evidence never enables an operation. |
 | `node --test test/hap-authorization.test.cjs` | Sends synthetic HomeKit requests through the host’s write handler and checks per-connection authorization, confirmation, timeout and recovery. |
 | `node --test test/native-recovery.test.cjs test/start-restart-wire.test.cjs` | Checks idle read timing and the 15,000 versus 15,001 millisecond authorization boundary, with a separate timed TLS test. |
@@ -47,7 +47,7 @@ Run `node --test test/diagnostics.test.cjs test/start-restart-wire.test.cjs test
 
 ## Distribution checks
 
-Previews require `private: true` and no publish configuration. The allowlist in `tools/distribution.cjs` accepts the release at exactly `0.2.1` after a deliberate manifest and lockfile change. That path requires the public npm registry, public access, removal of the private flag, MIT, the intended repository and the three discovery keywords `homebridge-plugin`, `supports-hap` and `supports-matter`. All builds reject unexpected scripts. No check or workflow publishes anything.
+Previews require `private: true` and no publish configuration. The allowlist in `tools/distribution.cjs` accepts the release at exactly `0.2.2` after a deliberate manifest and lockfile change. That path requires the public npm registry, public access, removal of the private flag, MIT, the intended repository and the three discovery keywords `homebridge-plugin`, `supports-hap` and `supports-matter`. All builds reject unexpected scripts. No check or workflow publishes anything.
 
 Review all tracked files and history, private data risks, supported host evidence and rollback before changing the manifest. Run the complete verification suite on the final clean revision. Check the exact packed archive in an isolated installation and dry run. Compare the resulting SHA-512 integrity against the registry after publication. Keep public source, release tag and archive on the same version. A new version requires another explicit review.
 
@@ -69,9 +69,11 @@ node tools/check-editor.cjs
 node tools/check-editor.cjs /path/to/empty-preview-directory
 ```
 
-The second command also captures the real editor with synthetic state. Inspect the twelve Homebridge PNG files before copying them into `docs/images`. The test uses the installed UI page builder and browser library, a synthetic parent window, a temporary profile and a mock network interface. Browser requests are intercepted locally. It checks the public PEM download, private data isolation, editor flow, automatic status refresh, stale changes and mobile widths. It does not administer a running Homebridge instance. The browser pass is separate from the GitHub matrix.
+The second command also captures the real editor with synthetic state. Inspect the generated screenshots before copying them into `docs/images`. The test uses the installed UI page builder and browser library, a synthetic parent window, a temporary profile and a mock network interface. Browser requests are intercepted locally. It checks the public PEM download, private data isolation, editor flow, automatic status refresh, stale changes and mobile widths. It does not administer a running Homebridge instance. The browser pass is separate from the GitHub matrix.
 
 ## Meter and Matter checks
+
+Run `node --test test/post-charge.test.cjs test/post-charge-wire.test.cjs test/paused-home.test.cjs` for same-cable recovery. Compare an OCPP reconnect on the same listener with a new listener reading the old journal. A new process can lose an in-memory meter conflict. Test more than one status-expiry interval. Count the physical requests in the simulation, require a separate Home action after rejection and check that the fresh ID differs from both the ended ID and the previous meter reference.
 
 Run `node --test test/paused.test.cjs test/paused-wire.test.cjs test/history.test.cjs test/matter-controller.test.cjs` when changing session recovery. Preserve the distinction between accepted, declined, ended and unknown references. Exercise the tagged Start, acknowledgement and a matching transaction as separate events. Verify cancellation on Off with a commissioned controller and test both legacy and current storage. Leave the physical endpoint alone during lab runs.
 
@@ -83,7 +85,22 @@ Before release, replace preview notices, check README images and relative links 
 
 ## Recovery tests
 
+Use one connector as the source of session events. The backend assigns the transaction number in StartTransaction.conf. A connection, a grant, a session and a power reading have independent lifetimes. Keep session decisions in Station and share them across HAP, Matter and the editor. Do not create a second transaction ledger for a controller or use watts as a proxy for an end.
+
+[OCPP-J 1.6 §5.4](https://downloads.regulations.gov/FHWA-2022-0008-0403/attachment_1.pdf#page=17) covers reconnects without another startup message. [OCPP 1.6 §§3.7, 4.9 and 6](https://downloads.regulations.gov/FHWA-2022-0008-0403/attachment_6.pdf) describe queued events, connector states and message fields. The [Open Charge Alliance 1.6 errata](https://openchargealliance.org/my-oca/ocpp/) (2025-04, §§3.35 and 3.40) cover refusals and the restriction on prompting an accepted station for another startup. OCPP-J errata §3.10 covers calls before acceptance. Keep registration separate from the 48-hour session limit. Verify a delayed unsolicited Boot on a healthy socket, revocation, migration and the inspection-to-manual transition. Never emit a Boot trigger.
+
+Run `node --test test/status-reconnect.test.cjs test/quiet-monitor.test.cjs test/diagnostics.test.cjs test/editor-monitor.test.cjs` for the missing-report case. [OCPP 1.6 §4.6](https://downloads.regulations.gov/FHWA-2022-0008-0403/attachment_6.pdf#page=41) permits a charger to skip a heartbeat after recent communication. In this test a recognized charger rejects three status reads. Check the 90-second pause in optional reads, the reply to an incoming heartbeat, the subsequent status check and at most one read of an existing reporting profile while status is unknown. No heartbeat, verified profile or stale sample may authorize a control. Confirm both outlet APIs recover after a fresh status and matching evidence. Run the editor check with sample data and inspect the reconnect illustration.
+
+Run `node --test test/one-charger.test.cjs test/recovery.test.cjs test/decline-order.test.cjs test/late-preparing.test.cjs` against the source and the installed archive. Verify these sequences separately.
+
+- Start a verified session, lose the connection and reconnect without another BootNotification. Repeat after recreating the listener. Make an exact Stop the first message, then vary the order of the end, a historical meter and Preparing. Interrupt the stream a second time. No remote command may appear on recovery.
+- Suppress the end. Require two independent idle reports and then a fresh connector status. Change the reference, time, credential, active session or disk state and verify the old ID cannot be used for control. A held session may include a short-lived end-only receipt. A rollback to an earlier reader still sees an ordinary hold.
+- Recover an active session from fresh connector and meter evidence, then request Off. A timeout, duplicate or unrelated old end cannot close the new session. Include a late event after a revoked grant and a storage write that crosses the deadline.
+- On the real charger, keep the cable connected, observe power independently and verify both recovery and an explicit Home On and Off. Confirm the same pairing. Record whether watts were nonzero. Never promote a single normal cycle as evidence of outage recovery.
+
 Test an existing session through a child restart separately from a new plug-in while disconnected. Record connector and meter evidence, actual vehicle power when observed, and the result of a deliberate Stop. A recovered session cannot establish continuous power or scheduled wake.
+
+Run `node --test test/link.test.cjs test/native-recovery.test.cjs test/one-charger.test.cjs` for listener privacy and same-cable authorization. Test a real Boot and a recognized reconnect. After a matched Stop, exercise a fresh Default ID authorization, a new transaction, a late old Stop and the new matching end. Verify actual power separately. Require a new request after a revoked, expired or consumed authorization.
 
 Use `node --test test/diagnostics.test.cjs test/direct-insertion.test.cjs` for preview.26 diagnostics and online requests after a previous Stop. Check the normal Preparing path, a direct transition to SuspendedEV, stale or repeated reports and a same-cable retry. Keep simulator results separate from the [supervised preview.25 observations](README.md#will-the-car-charge-if-homebridge-is-down).
 

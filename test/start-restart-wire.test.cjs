@@ -48,6 +48,7 @@ function defaultIdWire(t,now) {
           if (waitFor==='mode') return
         } else send([3,id,{unknownKey:payload.key}])
       } else if (type===2 && action==='TriggerMessage') {
+        assert.notEqual(payload.requestedMessage,'BootNotification','registration must remain station-initiated')
         if (waitFor==='refresh' && payload.requestedMessage==='StatusNotification') return frame
         send([3,id,{status:'NotImplemented'}])
       } else return frame
@@ -60,9 +61,10 @@ function defaultIdWire(t,now) {
     assert.deepEqual(reply.slice(0,2),[3,id])
     return reply[2]
   }
-  async function connect({autoPong=true,stoppedAt}={}) {
+  async function connect({autoPong=true,stoppedAt,issued}={}) {
     modeRead=false
     const binding=readBinding(storage,config)
+    if(issued)binding.recovery.save({issued,stoppedAt:null,hold:false})
     if(stoppedAt)binding.recovery.save({issued:null,stoppedAt,hold:false})
     server=openServer({...binding,port:0,now},()=>{},
       {info:record,warn:record,error:record,debug:line=>logs.push(line)})
@@ -263,30 +265,45 @@ for(const first of ['write','message','tick']){
 }
 
 for(const autoPong of [true,false]){
-  test(autoPong?'A single refusal and silence never trigger a third identity request':
-    'An unidentified socket gets no heartbeat grace despite an extended boot deadline',
+  test(autoPong?'A responsive unidentified TLS peer stays connected without any registration request':
+    'An unidentified socket with missing pongs closes for heartbeat loss despite OCPP traffic',
   {timeout:12000},async t=>{
-    const wire=defaultIdWire(t)
+    const epoch=Date.now()
+    let seconds=0
+    const wire=defaultIdWire(t,()=>epoch+seconds*1000)
     t.mock.timers.enable({apis:['setInterval']})
     const s=await wire.connect({autoPong})
-    const {socket,raw,send,ping,logs}=wire
-    const cutoff=autoPong?60:30
-    for(let i=1;i<cutoff;i++){
+    s.clock=()=>seconds*1000
+    const {socket,raw,send,logs}=wire
+    const pings=[]
+    socket.on('ping',()=>pings.push(seconds))
+    const warnings=()=>logs.filter(l=>l.startsWith('Waiting for the charger to register.'))
+    const until=autoPong?180:29
+    for(seconds=1;seconds<=until;seconds++){
       t.mock.timers.tick(1000)
-      if(i===3 || i===20){
-        const [,id,action]=await raw()
-        assert.equal(action,'TriggerMessage')
-        if(i===3)send([3,id,{status:'Rejected'}])
-      }
-      if(i%5===0)await ping()
+      // A real OCPP reply flushes previous frames. Every one of these calls
+      // must be refused directly, without a CSMS-initiated registration read.
+      const id='heartbeat-'+seconds
+      send([2,id,'Heartbeat',{}])
+      assert.deepEqual(await raw(),[4,id,'SecurityError','',{}])
+      assert.equal(warnings().length,seconds<20?0:1)
     }
-    assert.equal(logs.filter(l=>l.includes('sent for BootNotification')).length,2)
     assert.equal(s.verified,false)
-    const closed=once(socket,'close')
-    t.mock.timers.tick(1000)
-    await closed
-    assert.ok(logs.every(l=>!l.startsWith('WebSocket heartbeat delayed')))
-    assert.equal(logs.at(-1),'OCPP connection closed: '+(autoPong?'identity':'heartbeat')+' timeout.')
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.read().canStop,false)
+    assert.equal(socket.readyState,WebSocket.OPEN)
+    assert.match(warnings()[0],/Plugin Config/)
+    assert.ok(logs.every(l=>!/identity timeout|Identity probe|heartbeat delayed/i.test(l)))
+    if(autoPong){
+      assert.deepEqual(pings,Array.from({length:12},(_,i)=>(i+1)*15))
+      await wire.disconnect()
+    }else{
+      assert.deepEqual(pings,[15,23])
+      const closed=once(socket,'close')
+      t.mock.timers.tick(1000)
+      await closed
+      assert.equal(logs.at(-1),'OCPP connection closed: heartbeat timeout.')
+    }
   })
 }
 
@@ -359,105 +376,83 @@ for(const intent of ['start','resume','stop']){
   })
 }
 
-for(const [metering,refused,name] of [
-  [false,false,'An accepted second boot request needs no third probe and cannot grant control'],
-  [false,true,'Two quiet explicit refusals get one final boot probe but never authorize a session'],
-  [true,true,'Two refusals and a meter frame get one final boot probe but never authorize a session']
-]){
-  test(name,
-  {timeout:12000},async t=>{
-    let elapsed=0
-    const epoch=Date.now()
-    const {connect,raw,ping,send,call,next,logs,requests,serial}=defaultIdWire(t,()=>epoch+elapsed)
-    t.mock.timers.enable({apis:['setInterval']})
-    const station=await connect()
-    station.clock=()=>elapsed
-    function advance(seconds) {
-      for(let i=0;i<seconds;i++){
+for(const waiting of ['quiet','metering','status','revoked registration evidence']){
+  test('A late unsolicited Boot after 185 seconds unlocks normal verification · '+waiting,
+    {timeout:12000},async t=>{
+      let elapsed=0
+      const epoch=Date.now()
+      const wire=defaultIdWire(t,()=>epoch+elapsed)
+      const {connect,raw,ping,send,call,next,logs,requests,serial}=wire
+      t.mock.timers.enable({apis:['setInterval']})
+      if(waiting==='revoked registration evidence'){
+        // A previous Boot was accepted. Revocation of this listener's local
+        // proof cannot justify requesting another one (1.6 errata §3.40).
+        const first=await connect()
+        const boot=await call('BootNotification',{chargePointVendor:'Teltonika',
+          chargePointModel:'EVC121',chargePointSerialNumber:serial})
+        assert.equal(boot.status,'Accepted')
+        await wire.disconnect()
+        assert.equal(first.recovery.recognition.matches(epoch),true)
+        first.recovery.recognition.forget()
+        assert.equal(first.recovery.recognition.matches(epoch),false)
+        elapsed+=5000
+      }
+      const station=await connect()
+      station.clock=()=>elapsed
+      const stamp=()=>new Date(epoch+elapsed).toISOString()
+      async function noControl(){
+        assert.equal(station.read().canStart,false)
+        assert.equal(station.read().canStop,false)
+        assert.equal(station.transaction,null)
+        await assert.rejects(station.write(true),/unconfirmed/)
+      }
+      // Keep websocket ping/pong flowing well beyond all former identity
+      // deadlines. Neither connector traffic nor a stray reply confers trust.
+      for(let second=1;second<=185;second++){
         elapsed+=1000
         t.mock.timers.tick(1000)
-      }
-    }
-    const probes=()=>logs.filter(line=>/^Identity probe \d+ sent for BootNotification/.test(line)).length
-    async function bootProbe(){
-      const frame=await raw()
-      assert.equal(frame[0],2)
-      assert.deepEqual(frame.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
-      return frame[1]
-    }
-    async function noControl(){
-      assert.equal(station.read().canStart,false)
-      assert.equal(station.read().canStop,false)
-      assert.equal(station.transaction,null)
-      await assert.rejects(station.write(true),/unconfirmed/)
-    }
-    advance(3)
-    const first=await bootProbe()
-    advance(4)
-    send([3,first,{status:'Rejected'}])
-    await ping()
-    if(metering){
-      send([2,'pre-boot','MeterValues',{connectorId:1,transactionId:8345678,meterValue:[
-        {timestamp:new Date(epoch+elapsed).toISOString(),sampledValue:[{value:'9012345'}]}]}])
-      assert.deepEqual(await raw(),[4,'pre-boot','SecurityError','',{}])
-    }
-    advance(12)
-    await ping()
-    assert.equal(probes(),1)
-    assert.equal(station.verified,false)
-    await noControl()
-    advance(1)
-    assert.equal(probes(),2)
-    const second=await bootProbe()
-    assert.notEqual(second,first)
-    let last=second
-    if(refused){
-      send([3,second,{status:'Rejected'}])
-      await ping()
-      for(const step of [11,10,5]){
-        advance(step)
+        if(second%5)continue
         await ping()
+        if(waiting!=='quiet'){
+          const id='PRIVATE-'+second
+          send([3,'PRIVATE-REPLY',{status:'Accepted'}])
+          if(waiting==='metering')send([2,id,'MeterValues',{connectorId:1,transactionId:8345678,meterValue:[
+            {timestamp:stamp(),sampledValue:[{value:'9012345'}]}]}])
+          else send([2,id,'StatusNotification',{connectorId:1,status:'Preparing',errorCode:'NoError',timestamp:stamp()}])
+          assert.deepEqual(await raw(),[4,id,'SecurityError','',{}])
+        }
+        assert.equal(station.verified,false)
+        assert.equal(station.read().status,'Unknown')
         await noControl()
-        assert.equal(probes(),2)
       }
-      advance(1)
-      last=await bootProbe()
-      assert.equal(new Set([first,second,last]).size,3)
-      assert.ok(logs.every(l=>!l.includes('8345678')&&!l.includes('9012345')))
-    }
-    if(refused)advance(2)
-    send([3,last,{status:'Accepted'}])
-    await ping()
-    // A final acceptance at 49 seconds can precede a much later boot.
-    // Keep the authenticated connection through second 85, with no controls.
-    for(const step of refused?[11,12,13]:[11]){
-      advance(step)
-      await ping()
+      assert.equal(wire.socket.readyState,WebSocket.OPEN)
+      assert.equal(logs.filter(l=>l.startsWith('Waiting for the charger to register.')).length,1)
+      assert.ok(logs.every(l=>!/identity timeout|Identity probe|8345678|9012345|PRIVATE/i.test(l)))
+      if(waiting==='metering')assert.equal(logs.filter(l=>l.startsWith('MeterValues before identification')).length,1)
+      // Read the raw reply so no unexpected frame can hide in the fixture's
+      // normal read-only request handler, even in the completely quiet case.
+      send([2,'late-boot','BootNotification',{chargePointVendor:'Teltonika',
+        chargePointModel:'EVC121',chargePointSerialNumber:serial}])
+      const boot=await raw()
+      assert.deepEqual(boot.slice(0,2),[3,'late-boot'])
+      assert.equal(boot[2].status,'Accepted')
       await noControl()
-    }
-    assert.equal(probes(),refused?3:2)
-    assert.equal(station.verified,false)
-    await noControl()
-
-    const boot=await call('BootNotification',{chargePointVendor:'Teltonika',
-      chargePointModel:'EVC121',chargePointSerialNumber:serial})
-    assert.equal(boot.status,'Accepted')
-    advance(1)
-    await next('mode')
-    await call('Heartbeat',{})
-    assert.equal(station.verified,true)
-    assert.equal(station.nativePlug,true)
-    await noControl()
-    await call('StatusNotification',{connectorId:1,status:'Preparing',errorCode:'NoError',
-      timestamp:new Date(epoch+elapsed).toISOString()})
-    assert.equal(station.read().canStart,true)
-    assert.equal(station.read().canStop,false)
-    assert.deepEqual(requests,['GetConfiguration'])
-  })
+      elapsed+=1000
+      t.mock.timers.tick(1000)
+      await next('mode')
+      await call('Heartbeat',{})
+      assert.equal(station.verified,true)
+      assert.equal(station.nativePlug,true)
+      await noControl()
+      await call('StatusNotification',{connectorId:1,status:'Preparing',errorCode:'NoError',timestamp:stamp()})
+      assert.equal(station.read().canStart,true)
+      assert.equal(station.read().canStop,false)
+      assert.deepEqual(requests,['GetConfiguration'])
+    })
 }
 
 for(const completes of [true,false]){
-  test('An early Authorize burst gets a boot probe before refusal and never replays, boot='+completes,
+  test('An early Authorize burst is refused without probing or replay, boot='+completes,
     {timeout:12000},async t=>{
       const epoch=Date.now()
       let seconds=0
@@ -469,11 +464,7 @@ for(const completes of [true,false]){
       const request=id=>send([2,id,'Authorize',{idTag:completes?'PRIVATE-TAG':''}])
       const denied=async id=>assert.deepEqual(await raw(),[4,id,'SecurityError','',{}])
       request('PRIVATE-FIRST')
-      const first=await raw()
-      assert.equal(first[0],2)
-      assert.deepEqual(first.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
       await denied('PRIVATE-FIRST')
-      send([3,first[1],{status:completes?'Accepted':'Rejected'}])
       for(let n=1;n<=75;n++){
         const id=n%2?'PRIVATE-FIRST':'PRIVATE-'+n
         request(id)
@@ -501,42 +492,38 @@ for(const completes of [true,false]){
         assert.equal(station.read().canStart,true)
         assert.deepEqual(requests,['GetConfiguration'])
       }else{
-        while(seconds<59){
+        while(seconds<120){
           tick()
-          if(seconds===20 || seconds===47){
-            const frame=await raw()
-            assert.deepEqual(frame.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
-            send([3,frame[1],{status:'Rejected'}])
-          }
-          if(seconds%10===0)await ping()
+          if(seconds%5===0)await ping()
         }
-        await ping()
         assert.equal(station.verified,false)
+        assert.equal(wire.socket.readyState,WebSocket.OPEN)
+        send([2,'last','Heartbeat',{}])
+        await denied('last')
         const closed=once(wire.socket,'close')
-        tick()
+        wire.socket.close()
         await closed
-        assert.ok(logs.includes('OCPP connection closed: identity timeout.'))
+        // The client close event can precede server-side teardown and
+        // its diagnostic summary. Wait for both ends to retire this socket.
+        for(let n=0;n<100 && station.send;n++)await new Promise(resolve=>setTimeout(resolve,5))
+        assert.equal(station.send,null)
       }
-      assert.equal(logs.filter(l=>l.includes('sent for BootNotification')).length,completes?1:3)
+      assert.ok(logs.every(l=>!/identity timeout|Identity probe/i.test(l)))
       assert.equal(logs.filter(l=>l==='Observed 76 Authorize calls before identification. 38 used cached call IDs.').length,1)
-      assert.ok(logs.every(l=>!l.includes('PRIVATE') && !l.includes(serial) && !l.includes(first[1])))
+      assert.ok(logs.every(l=>!l.includes('PRIVATE') && !l.includes(serial)))
       assert.equal(station.transaction,null)
       assert.equal(station.issued,null)
     })
 }
 
-test('A transaction before identification prompts a single boot check before refusal', {timeout:12000},async t=>{
+test('A transaction before identification is refused directly and a later Boot never promotes its retry', {timeout:12000},async t=>{
   const {connect,raw,send,call,next,logs,requests,serial}=defaultIdWire(t)
   const station=await connect()
   const tx={connectorId:1,idTag:'LAB-UNVERIFIED',meterStart:0,timestamp:new Date().toISOString()}
   const start=[2,'early','StartTransaction',tx]
   send(start)
-  const probe=await raw()
-  assert.equal(probe[0],2)
-  assert.deepEqual(probe.slice(2),['TriggerMessage',{requestedMessage:'BootNotification'}])
   const denial=[4,'early','SecurityError','',{}]
   assert.deepEqual(await raw(),denial)
-  send([3,probe[1],{status:'Accepted'}])
   send(start)
   assert.deepEqual(await raw(),denial)
   assert.equal(station.verified,false)
@@ -841,3 +828,116 @@ test('An idle Default ID read overlaps a connector poll without delaying a real 
     assert.ok(requests.every(name=>['GetConfiguration','TriggerMessage'].includes(name)))
     assert.equal(requests.filter(name=>name==='GetConfiguration').length,2)
   })
+
+test('A queued Stop is refused directly until a real Boot and a verified repeat settles after Preparing over TLS',
+  {timeout:12000},async t=>{
+    let elapsed=0
+    const epoch=Date.now()
+    const wire=defaultIdWire(t,()=>epoch+elapsed)
+    const {connect,raw,ping,send,call,next,logs,requests,serial}=wire
+    t.mock.timers.enable({apis:['setInterval']})
+    const issued={id:910237482,t:epoch-80000,unsupportedStop:false}
+    const s=await connect({issued})
+    s.clock=()=>elapsed
+    const stamp=()=>new Date(epoch+elapsed).toISOString()
+    async function advance(seconds){
+      for(let i=0;i<seconds;i++){
+        elapsed+=1000
+        t.mock.timers.tick(1000)
+        if(elapsed%5000===0)await ping()
+      }
+    }
+    const end={transactionId:issued.id,timestamp:new Date(epoch-25000).toISOString(),meterStop:63142,reason:'Remote'}
+    send([2,'early','StopTransaction',end])
+    assert.deepEqual(await raw(),[4,'early','SecurityError','',{}])
+    await advance(120)
+    send([2,'still-early','StopTransaction',end])
+    assert.deepEqual(await raw(),[4,'still-early','SecurityError','',{}])
+    assert.equal(logs.filter(l=>l.includes('Reference matches the saved session.')).length,1)
+    assert.equal(s.verified,false)
+    assert.equal(s.issued.id,issued.id)
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.read().canStop,false)
+    assert.equal((await call('BootNotification',{chargePointVendor:'Teltonika',
+      chargePointModel:'EVC121',chargePointSerialNumber:serial})).status,'Accepted')
+    await advance(1)
+    await next('mode')
+    await call('Heartbeat',{})
+    assert.equal(s.nativePlug,true)
+    const row={connectorId:1,status:'Preparing',errorCode:'NoError',timestamp:stamp()}
+    await call('StatusNotification',row)
+    assert.equal(s.read().canStop,false)
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.hold,true)
+    assert.deepEqual(await call('StopTransaction',end),{})
+    assert.equal(s.hold,false)
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.read().canStop,false)
+    assert.deepEqual(s.recovery.readHistory().ended,[issued.id])
+    await advance(1)
+    await call('StatusNotification',{...row,timestamp:stamp()})
+    assert.equal(s.read().canStart,true)
+    assert.equal(s.read().canStop,false)
+    assert.ok(logs.some(l=>l.includes('Reference matches the saved session.')))
+    assert.ok(logs.some(l=>l.includes('Queued session end matched')))
+    assert.ok(logs.every(l=>!l.includes(String(issued.id)) && !l.includes(serial) && !l.includes('63142')))
+    assert.ok(requests.every(a=>a==='GetConfiguration'||a==='TriggerMessage'))
+  })
+
+for(const outcome of ['reply','error','unanswered Stop','revoked','cancelled','disconnected','cable changed','expired']){
+  test('Home during an optional OCPP read · '+outcome,{timeout:5000},async t=>{
+    let ms=0
+    const epoch=Date.now(),wire=defaultIdWire(t,()=>epoch+ms)
+    t.mock.timers.enable({apis:['setInterval']})
+    const s=await wire.connect()
+    s.clock=()=>ms
+    const {call,send,raw,serial}=wire
+    const tick=()=>{ms+=1000;t.mock.timers.tick(1000)}
+    const report=status=>call('StatusNotification',{connectorId:1,status,errorCode:'NoError',timestamp:s.iso()})
+    await call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',chargePointSerialNumber:serial})
+    await report('Preparing')
+    tick()
+    await wire.next('mode')
+    await wire.ping()
+    const stop=outcome==='unanswered Stop'
+    let tx
+    if(stop){
+      const tag='CAR'
+      assert.equal((await call('Authorize',{idTag:tag})).idTagInfo.status,'Accepted')
+      const start=await call('StartTransaction',{connectorId:1,idTag:tag,meterStart:15,timestamp:s.iso()})
+      assert.equal(start.idTagInfo.status,'Accepted')
+      tx=start.transactionId
+      await report('Charging')
+    }
+    while(ms<4000)tick()
+    const read=await raw()
+    assert.equal(read[2],'GetConfiguration')
+    assert.ok(!read[3].key.includes('PlugAndChargeNoAuth'))
+    const deadline=ms+6500
+    let allowed=true
+    const tap=s.write(!stop,()=>allowed).then(()=>'ok',e=>e.message)
+    send([4,'unrelated','NotSupported','',{}])
+    // Neither this peer CALL nor an unrelated error frees our outgoing slot.
+    await call('Heartbeat',{})
+    assert.ok(!s.pending)
+    ms+=100
+    if(outcome==='revoked')allowed=false
+    if(outcome==='cancelled')await assert.rejects(s.write(false),/unconfirmed/)
+    if(outcome==='cable changed')await report('Available')
+    if(outcome==='expired')ms=deadline
+    if(outcome==='disconnected')await wire.disconnect()
+    else if(outcome==='error')send([4,read[1],'NotSupported','',{}])
+    else if(!stop)send([3,read[1],{unknownKey:read[3].key}])
+    if(stop || ['reply','error'].includes(outcome)){
+      const command=await raw()
+      assert.equal(command[2],stop?'RemoteStopTransaction':'RemoteStartTransaction')
+      if(stop)assert.deepEqual(command[3],{transactionId:tx})
+      assert.equal(s.pending.deadline,deadline)
+      send([3,command[1],{status:'Rejected'}])
+      assert.equal(await tap,'rejected')
+      if(stop)send([3,read[1],{unknownKey:read[3].key}])
+    }else assert.equal(await tap,'unconfirmed')
+    if(outcome!=='disconnected')await call('Heartbeat',{})
+    assert.ok(!s.pending)
+  })
+}

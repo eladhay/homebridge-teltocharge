@@ -395,6 +395,69 @@ test('Platform shares one simulated station with HAP and leaves legacy hosts wor
   assert.deepEqual(demo.commands,['RemoteStartTransaction','RemoteStopTransaction'])
 })
 
+test('A failed startup clear identifies only affected fields and still verifies the registered outlet',async()=>{
+  const h=host(),write=h.matter.updateAccessoryState,read=h.matter.getAccessoryState
+  const UUID=h.matter.uuid.generate('homebridge-teltocharge/matter/opaque')
+  const cleared=[],verified=[]
+  h.matter.updateAccessoryState=async(id,key,value)=>{
+    if(!h.registrations.length){
+      cleared.push(key)
+      if(key===POWER)throw Error('PRIVATE '+id)
+    }
+    return write(id,key,value)
+  }
+  h.matter.getAccessoryState=async(id,key)=>{
+    assert.equal(id,UUID)
+    verified.push(key)
+    return read(id,key)
+  }
+  const outlet=h.create({cached:[{UUID}]})
+  assert.equal(await outlet.ready,true)
+  assert.deepEqual(cleared,[INFO,POWER,ENERGY])
+  assert.equal(h.registrations[0].accessory.UUID,UUID)
+  assert.deepEqual(verified,['onOff',POWER,ENERGY,INFO])
+  assert.deepEqual(h.messages,['Could not clear all cached Matter outlet readings during startup (power).'])
+  await outlet.close()
+  assert.deepEqual(h.writes,[])
+})
+
+test('A host disappearing on shutdown gets one distinct warning and all clears are attempted',async()=>{
+  const h=host(),outlet=h.create(),attempts=[]
+  assert.equal(await outlet.ready,true)
+  const closing=outlet.close()
+  h.matter.updateAccessoryState=async(id,key)=>{
+    attempts.push(key)
+    throw Error('PRIVATE '+id)
+  }
+  await closing
+  assert.deepEqual(attempts.slice(-3),[INFO,POWER,ENERGY])
+  assert.deepEqual(h.messages,['Could not clear all cached Matter outlet readings during shutdown (reachability, power, energy).'])
+  assert.deepEqual(h.writes,[])
+})
+
+test('A cache access error never exposes host details or user-provided context',async()=>{
+  const h=host()
+  h.api.isMatterEnabled=()=>{throw Error('PRIVATE')}
+  await deactivateMatter(h.api,[{UUID:'PRIVATE'}],h.log,'PRIVATE')
+  assert.deepEqual(h.messages,['Could not clear all cached Matter outlet readings during startup (host API).'])
+})
+
+test('Registration failure keeps both the registration and cleanup warnings',async()=>{
+  const h=host()
+  h.matter.registerPlatformAccessories=async()=>{
+    h.matter.updateAccessoryState=async(id,key)=>{if(key===ENERGY)throw Error('PRIVATE '+id)}
+    throw Error('PRIVATE')
+  }
+  const outlet=h.create({cached:[{UUID:'PRIVATE'}]})
+  assert.equal(await outlet.ready,false)
+  assert.deepEqual(h.messages,[
+    'Matter outlet registration failed. Check the bridge Matter configuration.',
+    'Could not clear all cached Matter outlet readings during registration cleanup (energy).'
+  ])
+  await outlet.close()
+  assert.deepEqual(h.writes,[])
+})
+
 test('A sustained Matter write failure reports once, keeps clearing every cluster and re-arms on recovery',async()=>{
   const h=host()
   const outlet=h.create()
@@ -408,6 +471,7 @@ test('A sustained Matter write failure reports once, keeps clearing every cluste
     assert.ok(failed.filter(c=>c===cluster).length>=20)
   assert.equal(h.messages.filter(line=>line.includes('Matter state update failed')).length,1)
   assert.equal(h.messages.filter(line=>line.includes('cached Matter')).length,1)
+  assert.ok(h.messages.includes('Could not clear all cached Matter outlet readings during live update (reachability, power, energy).'))
   assert.deepEqual(h.writes,[])
   h.matter.updateAccessoryState=working
   await outlet.update(h.state)

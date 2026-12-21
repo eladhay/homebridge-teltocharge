@@ -35,7 +35,11 @@ function fixture(t,options={},store={guard:null}) {
   const call=(action,data,id='ev-'+(++seq))=>route([2,id,action,data])
   const tick=(n=1000)=>{ms+=n;station.tick();native.tick()}
   const status=(status,connectorId=1)=>call('StatusNotification',{connectorId,status,errorCode:'NoError'})
-  const connect=()=>{station.attach(send);call('BootNotification',boot)}
+  const connect=(resumed=false)=>{
+    station.attach(send)
+    if(resumed){station.beginConnection(true,true);native.boot()}
+    else call('BootNotification',boot)
+  }
   const result=id=>frames.find(f=>f[0]!==2 && f[1]===id)
   const answer=data=>route([3,frames.findLast(f=>f[0]===2)[1],data])
   const actions=()=>frames.filter(f=>f[0]===2).map(f=>f[2])
@@ -234,10 +238,10 @@ test('A later staged request rechecks older mode readings and permits only one a
   const f=fixture(t,{hasNativeRequest:()=>target!==null,nextNativeMode:()=>target,
     consumeNativePermit:(from,to)=>{consumed.push([from,to]);return true}})
   f.tick();f.answer(read('1'))
-  f.status('Available')
+  f.call('StatusNotification',{status:'Available',connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
   f.tick(310000)
   target='0'
-  f.status('Available')
+  f.call('StatusNotification',{status:'Available',connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
   f.tick()
   assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
   f.answer(read('1'));f.tick()
@@ -289,7 +293,7 @@ test('A stale or occupied connector cannot consume any on-disk permit',t=>{
     let used=0
     const f=fixture(t,{hasNativeRequest:()=>staged,nextNativeMode:()=>'2',
       consumeNativePermit:()=>{used++;return true}})
-    f.status('Available')
+    f.call('StatusNotification',{status:'Available',connectorId:1,errorCode:'NoError',timestamp:f.station.iso()})
     f.tick();f.answer(read('1'))
     f.tick(15001)
     assert.equal(used,0)
@@ -299,7 +303,7 @@ test('A stale or occupied connector cannot consume any on-disk permit',t=>{
     assert.equal(used,0)
     f.status('Preparing');f.tick()
     assert.equal(used,0)
-    f.status('Available');f.tick()
+    f.call('StatusNotification',{status:'Available',connectorId:1,errorCode:'NoError',timestamp:f.station.iso()});f.tick()
     assert.equal(used,1)
     assert.deepEqual(f.actions(),['GetConfiguration','ChangeConfiguration'])
   }
@@ -665,3 +669,352 @@ test('An arrival joins an unfinished idle read without refreshing the old idle p
     assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
   }
 })
+
+// A verified charger can seek new permission while the cable remains in.
+// Off closes only the transaction just confirmed by the station.
+function attachedAfterStop(t,{reason='Remote',mode='2'}={}) {
+  const f=fixture(t)
+  f.tick();f.answer(read(mode))
+  f.status('Preparing')
+  f.start('old')
+  const old=f.result('old')[2].transactionId
+  f.status('Charging');f.tick()
+  const end={transactionId:old,timestamp:f.station.iso(),meterStop:10,reason}
+  f.call('StopTransaction',end)
+  f.tick()
+  const report=(status='Preparing')=>f.call('StatusNotification',
+    {status,connectorId:1,timestamp:f.station.iso(),errorCode:'NoError'})
+  return {...f,old,end,report}
+}
+for(const reason of ['Local','Remote','PowerLoss','Reboot','Other']){
+  test('Default ID can ask again on this cable after '+reason+' without a new Home command',t=>{
+    const f=attachedAfterStop(t,{reason})
+    f.report()
+    f.auth()
+    const saved=Date.parse(f.end.timestamp)
+    assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+    assert.equal(f.station.plugStoppedAt,saved)
+    assert.equal(f.station.read().canStop,false)
+    f.tick()
+    f.start('next','local')
+    const next=f.result('next')[2]
+    assert.equal(next.idTagInfo.status,'Accepted')
+    assert.notEqual(next.transactionId,f.old)
+    f.report('Charging')
+    f.call('StopTransaction',f.end)
+    assert.equal(f.station.transaction.id,next.transactionId)
+    assert.equal(f.station.read().canStop,true)
+    assert.deepEqual(f.actions(),['GetConfiguration'])
+  })
+}
+for(const state of ['Finishing','Waiting for status','Preparing']){
+  test('A mode refresh can precede automatic authorization on the same plug · '+state,t=>{
+    const f=attachedAfterStop(t)
+    f.tick(36000)
+    if(state!=='Waiting for status')f.report(state)
+    f.auth()
+    assert.equal(f.result('auth'),undefined)
+    assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+    f.answer(read('2'))
+    assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+    assert.equal(f.station.transaction,null)
+    f.tick();f.report();f.start()
+    assert.equal(f.result('tx')[2].idTagInfo.status,'Accepted')
+    assert.equal(f.actions().length,2)
+  })
+}
+test('A fresh same-cable authorization cannot lift a different control restriction',t=>{
+  for(const cause of ['tag','old','fault','warning','disconnected','expired','off','blocked','uncertain',
+    'history','permission','reserved','unavailable','stale','duplicate','read','mode','reference']){
+    let current=true
+    const f=attachedAfterStop(t,{mode:cause==='mode'?'1':'2'})
+    const s=f.station
+    s.bindingCurrent=()=>current
+    f.report()
+    f.auth()
+    if(cause==='mode')assert.equal(f.result('auth')[2].idTagInfo.status,'Invalid')
+    else assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted',cause)
+    f.tick()
+    const start={idTag:'LOCAL',meterStart:11,timestamp:s.iso(),connectorId:1}
+    switch(cause){
+      case 'tag':start.idTag='OTHER';break
+      case 'old':start.timestamp=f.end.timestamp;break
+      case 'fault':f.report('Faulted');break
+      case 'warning':f.call('StatusNotification',{connectorId:1,status:'Preparing',timestamp:s.iso(),errorCode:'EVCommunicationError'});break
+      case 'disconnected':f.down();f.connect();f.tick();f.answer(read('2'));f.report();start.timestamp=s.iso();break
+      case 'expired':f.tick(32000);f.report();start.timestamp=s.iso();break
+      case 'off':s.write(false).catch(()=>{});break
+      case 'blocked':s.blocked=true;break
+      case 'uncertain':s.suspendWrites();break
+      case 'history':s.historyFailed=true;break
+      case 'permission':current=false;break
+      case 'reserved':start.reservationId=11;break
+      case 'unavailable':f.report('Unavailable');break
+      case 'stale':f.tick(125000);start.timestamp=s.iso();break
+      case 'duplicate':f.call('Authorize',{idTag:'LOCAL'},'auth');start.timestamp=f.end.timestamp;break
+      case 'read':s.waitingRead={start:true};break
+      case 'reference':s.meterReference=true;break
+    }
+    f.call('StartTransaction',start,'new')
+    if(['expired','stale'].includes(cause))f.answer(read('2'))
+    assert.notEqual(f.result('new')?.[2]?.idTagInfo?.status,'Accepted',cause)
+    assert.equal(s.transaction,null,cause)
+    assert.ok(f.actions().every(a=>a==='GetConfiguration'),cause)
+    s.waitingRead=null
+  }
+})
+
+test('A repeated Finishing report during a mode check leaves a new request on the same socket',t=>{
+  const f=attachedAfterStop(t)
+  f.tick(32000);f.report('Finishing');f.auth();f.tick();f.report('Finishing')
+  f.answer(read('2'))
+  assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+  f.tick();f.report();f.start()
+  assert.equal(f.result('tx')[2].idTagInfo.status,'Accepted')
+})
+
+test('A cached reply cannot restore expired, consumed, cancelled or superseded permission',async t=>{
+  for(const cause of ['off','expiry','superseded','consumed']){
+    const f=attachedAfterStop(t)
+    f.report();f.auth();f.auth()
+    assert.equal(f.result('auth')[2].idTagInfo.status,'Accepted')
+    if(cause==='off')await f.station.write(false)
+    if(cause==='expiry'){f.tick(36000);f.report()}
+    if(cause==='superseded')f.auth('second','OTHER')
+    if(cause==='consumed')f.start('wrong','OTHER')
+    f.auth()
+    if(cause==='expiry')f.answer(read('2'))
+    assert.deepEqual(f.frames.filter(x=>x[1]==='auth').map(x=>x[2].idTagInfo.status),
+      ['Accepted','Accepted','Invalid'],cause)
+    f.auth('fresh')
+    assert.equal(f.result('fresh')[2].idTagInfo.status,'Accepted',cause)
+  }
+})
+
+test('A new ID after Stop needs a current ordered report even after fresh authorization',t=>{
+  for(const cause of ['undated','aged','predates']){
+    const f=attachedAfterStop(t)
+    if(cause==='undated')f.status('Preparing')
+    else f.report()
+    if(cause==='aged')f.tick(91000)
+    f.auth()
+    if(cause==='aged')f.answer(read('2'))
+    const timestamp=f.station.iso()
+    if(cause==='predates'){f.tick();f.report()}
+    f.call('StartTransaction',{timestamp,idTag:'LOCAL',meterStart:11,connectorId:1},'attempt')
+    assert.equal(f.result('attempt')[2].idTagInfo.status,'Invalid',cause)
+    assert.equal(f.station.transaction,null)
+  }
+})
+
+test('Home intent overrides a held charger request and a new CALL can ask again',async t=>{
+  const f=attachedAfterStop(t)
+  f.tick(35000);f.report();f.auth()
+  assert.equal(f.result('auth'),undefined)
+  await f.station.write(false).catch(e=>assert.match(e.message,/unconfirmed/))
+  f.answer(read('2'))
+  assert.equal(f.result('auth')[0],4)
+  f.auth()
+  assert.deepEqual(f.frames.filter(r=>r[1]==='auth').map(r=>r[2]),['SecurityError','SecurityError'])
+  f.start('preempted')
+  assert.equal(f.result('preempted')[2].idTagInfo.status,'Invalid')
+  f.tick();f.report();f.auth('retry');f.start('next')
+  assert.equal(f.result('next')[2].idTagInfo.status,'Accepted')
+})
+
+// On an enrolled return the wallbox can wait for Authorize.conf, then send
+// StartTransaction before its first connector report. A real Boot can have
+// the same ordering. Neither authorization nor an ID is a Home observation.
+function beforeFirstStatus(t,resumed,{authorize=true,mode='2',recent=false,phase=0,beforeAuth,duringRead}={}) {
+  const f=attachedAfterStop(t)
+  const s=f.station
+  s.enrolled=()=>true
+  if(!recent)f.tick(60000)
+  f.down();f.tick(phase);f.connect(resumed)
+  assert.equal(s.resumed,resumed)
+  assert.equal(s.plugStoppedAt,Date.parse(f.end.timestamp))
+  assert.equal(s.read().status,'Unknown')
+  beforeAuth?.(f)
+  if(authorize){
+    f.auth()
+    duringRead?.(f)
+    assert.equal(f.result('auth'),undefined)
+  } else f.tick()
+  assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+  f.answer(read(mode))
+  if(authorize)assert.equal(f.result('auth')[2].idTagInfo.status,mode==='2'?'Accepted':'Invalid')
+  assert.equal(s.transaction,null)
+  if(!beforeAuth && !duringRead)assert.equal(s.read().on,null)
+  assert.equal(s.read().canStop,false)
+  if(!beforeAuth && !duringRead)assert.equal(s.read().canStart,false)
+  return f
+}
+
+const rounded=(f,seconds)=>new Date(Math.floor(f.station.now()/1000)*1000-seconds*1000).toISOString()
+for(const resumed of [false,true]){
+  const route=resumed?'return without Boot':'new Boot'
+  test('Whole-second status either side of authorization preserves the matching charger Start · '+route,t=>{
+    for(const status of ['Preparing','SuspendedEV'])for(const lag of [0,2,3,5]){
+      for(const order of ['status first','during mode read','authorization first','current status first']){
+        const report=f=>f.call('StatusNotification',{connectorId:1,status,errorCode:'NoError',timestamp:rounded(f,lag)})
+        const duringRead=order==='during mode read'?f=>{f.tick(50);report(f)}:undefined
+        const beforeAuth=order==='authorization first'||duringRead?undefined:f=>{
+          if(order==='current status first')f.tick(6000)
+          report(f)
+        }
+        const f=beforeFirstStatus(t,resumed,{phase:220,beforeAuth,duringRead})
+        if(order==='authorization first'){f.tick(400);report(f)}
+        const s=f.station
+        const untrusted=order!=='current status first' && (resumed || lag>0)
+        if(untrusted){
+          assert.equal(s.read().status,'Unknown')
+          assert.equal(s.read().canStart,false)
+        }
+        f.tick(order==='authorization first'?505:905)
+        f.call('StartTransaction',{connectorId:1,idTag:'LOCAL',timestamp:rounded(f,lag),meterStart:11},'new')
+        assert.equal(f.result('new')[2].idTagInfo.status,'Accepted',status+' '+order+' '+lag)
+        if(untrusted){
+          assert.equal(s.read().canStop,false)
+          assert.equal(s.read().on,null)
+        }
+        f.tick(6000);f.report('SuspendedEVSE')
+        assert.equal(s.read().canStop,true)
+        assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+      }
+    }
+  })
+
+  test('An overlapping first report preserves neither a cancelled nor a mismatched request · '+route,async t=>{
+    for(const reason of ['wrong tag','mode','fault','warning','undated','expired','revoked',
+      'registration','Home','stop','transport','early Start']){
+      const f=attachedAfterStop(t)
+      const s=f.station
+      s.enrolled=()=>true
+      f.tick(60000);f.down();f.tick(220);f.connect(resumed)
+      if(reason==='early Start')f.start('auth')
+      else f.auth()
+      f.tick(50)
+      const row={connectorId:1,status:'SuspendedEV',errorCode:'NoError',timestamp:rounded(f,3)}
+      if(reason==='warning')row.errorCode='EVCommunicationError'
+      if(reason==='undated')delete row.timestamp
+      f.call('StatusNotification',row)
+      if(reason==='fault')f.status('Faulted',0)
+      if(reason==='expired')f.tick(11950)
+      if(reason==='revoked')s.bindingCurrent=()=>false
+      if(reason==='registration')s.enrolled=()=>false
+      if(reason==='Home')await assert.rejects(s.write(false))
+      if(reason==='stop')f.call('StopTransaction',f.end)
+      if(reason==='transport')s.suspendWrites()
+      f.answer(read(reason==='mode'?'1':'2'))
+      assert.equal(f.frames.filter(x=>x[1]==='auth').length,1,reason)
+      if(reason==='wrong tag' || (reason==='undated' && !resumed)){
+        // A real Boot may answer Authorize after an undated live report.
+        // That report still cannot establish a new transaction after Stop.
+        assert.equal(f.result('auth')[2]?.idTagInfo?.status,'Accepted')
+        f.tick();f.start('other',reason==='wrong tag'?'OTHER':'LOCAL')
+        assert.equal(f.result('other')[2].idTagInfo.status,'Invalid')
+      }else assert.notEqual(f.result('auth')[2]?.idTagInfo?.status,'Accepted',reason)
+      assert.equal(s.transaction,null)
+      assert.equal(s.read().canStop,false)
+      assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+    }
+  })
+
+  test('Lag cannot hide a station restriction or turn an untrusted report into evidence · '+route,t=>{
+    for(const reason of ['station fault','station unavailable','warning','unavailable','available',
+      'undated','too old','precise','before status','revoked','lost enrollment']){
+      const f=beforeFirstStatus(t,resumed,{phase:220})
+      const row={connectorId:1,status:'SuspendedEV',errorCode:'NoError',timestamp:rounded(f,3)}
+      switch(reason){
+        case 'station fault':row.connectorId=0;row.status='Faulted';break
+        case 'station unavailable':row.connectorId=0;row.status='Unavailable';break
+        case 'warning':row.errorCode='EVCommunicationError';break
+        case 'unavailable':row.status='Unavailable';break
+        case 'available':row.status='Available';break
+        case 'undated':delete row.timestamp;break
+        case 'too old':row.timestamp=rounded(f,6);break
+        case 'precise':row.timestamp=new Date(f.station.now()-2100).toISOString();break
+      }
+      f.call('StatusNotification',row)
+      if(reason==='revoked')f.station.bindingCurrent=()=>false
+      if(reason==='lost enrollment')f.station.enrolled=()=>false
+      const timestamp=rounded(f,reason==='before status'?4:2)
+      f.call('StartTransaction',{connectorId:1,idTag:'LOCAL',timestamp,meterStart:11},'new')
+      assert.equal(f.result('new')?.[2]?.idTagInfo?.status,'Invalid',reason)
+      assert.equal(f.station.read().canStop,false)
+      assert.equal(f.station.issued,null)
+      assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+    }
+  })
+}
+
+for(const resumed of [false,true]){
+  const route=resumed?'return without Boot':'new Boot'
+  test('Authorized Default ID Start before the first connector status · '+route,t=>{
+    for(const [delay,lag] of [[905,0],[905,3000],[0,5000],[29999,0]]){
+      const f=beforeFirstStatus(t,resumed)
+      const s=f.station
+      f.tick(delay)
+      const timestamp=new Date(Math.floor((s.now()-lag)/1000)*1000).toISOString()
+      const event={idTag:'local',connectorId:1,meterStart:11,timestamp}
+      f.call('StartTransaction',event,'new')
+      const issued=f.result('new')[2]
+      assert.equal(issued.idTagInfo.status,'Accepted','arrival '+delay+' ms, clock lag '+lag+' ms')
+      assert.notEqual(issued.transactionId,f.old)
+      assert.equal(s.issued.id,issued.transactionId)
+      f.call('StartTransaction',event,'new')
+      f.call('StartTransaction',event,'repeat')
+      assert.deepEqual(f.frames.filter(x=>x[1]==='new').map(x=>x[2]),[issued,issued])
+      assert.deepEqual(f.result('repeat')[2],issued)
+      assert.equal(s.read().status,'Unknown')
+      assert.equal(s.read().on,null)
+      assert.equal(s.read().canStart,false)
+      assert.equal(s.read().canStop,false)
+      f.tick();f.report('SuspendedEV')
+      f.call('StopTransaction',f.end)
+      assert.equal(s.transaction.id,issued.transactionId)
+      assert.equal(s.read().canStop,true)
+      assert.equal(s.read().on,true)
+      assert.equal(s.read().inUse,false)
+      assert.deepEqual(f.actions(),['GetConfiguration','GetConfiguration'])
+    }
+  })
+
+  test('Early Default ID Start keeps its scope and original deadline · '+route,t=>{
+    for(const cause of ['missing','wrong','expired','too old','future','prior to Stop','at Stop',
+      'revoked','lost enrollment','fault','station fault','mode','reservation','another connection']){
+      const f=beforeFirstStatus(t,resumed,{authorize:cause!=='missing',mode:cause==='mode'?'1':'2',
+        recent:cause==='prior to Stop' || cause==='at Stop'})
+      const s=f.station
+      const event={idTag:'LOCAL',connectorId:1,meterStart:11,timestamp:s.iso()}
+      switch(cause){
+        case 'wrong':event.idTag='OTHER';break
+        case 'expired':
+          f.tick(29999);f.auth();f.tick(1)
+          event.timestamp=s.iso()
+          break
+        case 'too old':event.timestamp=new Date(s.now()-5001).toISOString();break
+        case 'future':event.timestamp=new Date(s.now()+1).toISOString();break
+        case 'prior to Stop':event.timestamp=new Date(s.plugStoppedAt-1).toISOString();break
+        case 'at Stop':event.timestamp=f.end.timestamp;break
+        case 'revoked':s.bindingCurrent=()=>false;break
+        case 'lost enrollment':s.enrolled=()=>false;break
+        case 'fault':f.report('Faulted');break
+        case 'station fault':f.status('Faulted',0);break
+        case 'reservation':event.reservationId=7;break
+        case 'another connection':
+          f.down();f.connect(resumed);f.tick();f.answer(read('2'))
+          event.timestamp=s.iso()
+          break
+      }
+      f.call('StartTransaction',event,'new')
+      if(cause==='expired')f.answer(read('2'))
+      assert.equal(f.result('new')?.[2]?.idTagInfo?.status,'Invalid',cause)
+      assert.equal(s.transaction,null,cause)
+      assert.equal(s.issued,null,cause)
+      assert.equal(s.plugStoppedAt,Date.parse(f.end.timestamp),cause)
+      assert.equal(s.read().canStop,false,cause)
+      assert.ok(f.actions().every(a=>a==='GetConfiguration'),cause)
+    }
+  })
+}

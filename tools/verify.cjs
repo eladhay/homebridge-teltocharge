@@ -12,16 +12,16 @@ const root = join(__dirname, '..')
 const manifest = require('../package.json')
 const lock = require('../package-lock.json')
 const schema = require('../config.schema.json')
-const {distribution}=require('./distribution.cjs')
+const {distribution,checkReleaseFiles}=require('./distribution.cjs')
 const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge')
 const allow = [
   'package.json', 'config.schema.json', 'index.js', 'README.md', 'LICENSE', 'demo/TeltoCharge.html',
   'lib/server.js','lib/monitor.js','lib/meters.js','lib/measurements.js','lib/matter.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
   'lib/diagnostics.js','lib/logging.js','lib/paused.js','lib/hoobs.js','tools/hoobs-setup.cjs','docs/HOOBS.md',
-  'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js',
+  'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js','lib/import-registration.js',
   'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
   'homebridge-ui/public/editor.js',
-  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs','monitor','monitor-mobile']
+  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs','monitor','monitor-mobile','reconnect']
     .map(s=>'docs/images/setup-'+s+'.png'),
   'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md','docs/MONITORING.md',
   'docs/images/preview.png','docs/images/charging.png'
@@ -95,11 +95,14 @@ function verify(tmp) {
   const packedTests = tests.filter(name=>/TELTO_PACKAGE|require\(['"]\.\/host\.cjs['"]\)/
     .test(readFileSync(join(root,name),'utf8')))
   for (const name of ['test/platform.test.cjs','test/loopback.test.cjs','test/host-lifecycle.test.cjs','test/demo-transition.test.cjs','test/hap-authorization.test.cjs',
-    'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/meter-commission.test.cjs','test/meter-wire.test.cjs','test/recovery.test.cjs','test/recovery-wire.test.cjs',
+    'test/hoobs.test.cjs','test/diagnostics.test.cjs','test/quiet-monitor.test.cjs','test/meter-commission.test.cjs','test/meter-wire.test.cjs','test/recovery.test.cjs','test/recovery-wire.test.cjs',
     'test/matter-runtime.test.cjs','test/matter-controller.test.cjs','test/matter.test.cjs','test/meters.test.cjs','test/meters-reporting.test.cjs','test/editor-monitor.test.cjs',
     'test/start-restart-wire.test.cjs','test/native-wire.test.cjs','test/certificate-expiry.test.cjs',
     'test/session-mismatch-wire.test.cjs','test/session-display.test.cjs',
     'test/paused.test.cjs','test/pause-gaps.test.cjs','test/paused-home.test.cjs',
+    'test/audit-telemetry.test.cjs','test/station-binding.test.cjs','test/import-registration.test.cjs','test/one-charger.test.cjs',
+    'test/native-permit-fresh.test.cjs','test/late-preparing.test.cjs',
+    'test/decline-order.test.cjs','test/post-charge.test.cjs','test/post-charge-wire.test.cjs','test/live-reference.test.cjs','test/saved-reference.test.cjs',
     'test/paused-wire.test.cjs','test/history.test.cjs','test/refresh-home.test.cjs','test/stop-display.test.cjs']) {
     assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
   }
@@ -116,6 +119,7 @@ function verify(tmp) {
   assert.equal(pack.version,manifest.version)
   assert.deepEqual(pack.bundled.sort(),manifest.bundleDependencies)
   assert.deepEqual(pack.files.map(f=>f.path).sort(),[...allow,...wsFiles,...uiFiles].sort())
+  if (kind==='release') checkReleaseFiles(pack.files)
   const tarball = join(tmp,pack.filename)
   const integrity = 'sha512-'+createHash('sha512').update(readFileSync(tarball)).digest('base64')
   assert.equal(integrity,pack.integrity)

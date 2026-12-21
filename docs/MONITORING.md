@@ -1,5 +1,19 @@
 # Live monitoring and the Matter outlet
 
+### When the wallbox resumes a session
+
+When a session opens, Home can show **On** before the first power report arrives. The plugin clears readings from the previous session. A blank power value means that no fresh measurement is available. **0 W** means that the wallbox measured zero.
+
+A reconnect may begin with meter reports. Look for the connection, current mode and session evidence separately. A new authorization or Start may never arrive for an existing transaction.
+
+- **Connector only** labels a recent measured zero and register from a confirmed charger-side pause. The bridge may show them without identifying an active session. Those readings expire in 30 seconds and cannot enable a command.
+- For a repeated stable pause the bridge can check Default ID mode and request a fresh meter reading. A positive reply and a new matching triggered report can confirm the open transaction.
+- When status is available, four or more advancing periodic reports over at least 45 seconds for one ID can also confirm a session. A dated connector report must fall between readings. After a previous Stop on this cable, a charger-side pause needs consistent zeros and an unchanged energy register. For a Charging report the bridge checks for power and increasing energy. The bridge saves the ID for recovery. It cannot reconstruct the original start time from the readings.
+- **Session confirmed by meter reports** means the enrolled station has supplied at least four current periodic readings for one transaction over at least 30 seconds while connector status is missing or has expired. The bridge keeps status unknown and uses the independently verified stream for the session. A gap of 45 seconds invalidates that evidence. A reading that fails the session checks can withdraw Stop sooner. Contradictory, expired and ended references cannot establish control.
+
+An open session can remain **On** at **0 W**. During recovery, Home may still show **On** while control is unavailable. Look for **Stop available** in **Checks**. **Off** requests an end to the confirmed transaction. Wait for confirmation and verify power in the vehicle if control becomes unavailable. None of the recovery checks starts or stops the car.
+
+
 Both options are off by default and use the existing secure OCPP connection. Keep your Apple Home (HAP) pairing.
 
 - Choose **Live monitoring** for six readings in Plugin Config.
@@ -26,7 +40,9 @@ The plugin saves the original measurement list and interval privately for this c
 
 ## Read the meter
 
-If a reconnect check times out, the bridge can retry the two settings together after 5, 15 and 45 seconds, measured from each timeout. A busy or uncertain connection can delay the next read. These checks require an existing, completed opt-in for the same charger. A pending restore takes priority. The bridge never repeats a settings write. **Unverified** tells you whether a check is waiting or the attempts have ended. The bridge needs a successful check and a fresh sample for the current session before it can display watts.
+If a normal reconnect check times out, the bridge can retry the two settings together after 5, 15 and 45 seconds, measured from each timeout. A busy or uncertain connection can delay the next read. These checks require an existing, completed opt-in for the same charger. A pending restore takes priority. The bridge never repeats a settings write. **Unverified** tells you whether a check is waiting or the attempts have ended. The bridge needs a successful check and a fresh sample for the current session before it can display watts.
+
+The separate comparison while the connector is unknown runs at most once per connection. Its result cannot restore metering. The normal check can run independently once the connector reports its status or regular meter reports confirm a session.
 
 The page updates every five seconds. It accepts readings only for the confirmed session on connector 1. **No readings** is normal while idle.
 
@@ -47,22 +63,26 @@ Phase labels such as L1 and L2 identify separate readings. Only power can be sum
 
 On a paused EVC121 running firmware 1.16.6, the dashboard showed power, the cumulative register, offered current and temperature as single values. The station reported current drawn on L1, L2 and L3 and voltage on L1, L2, L3 and N. It confirmed the 15-second setting. The first three sample timestamps were 16 seconds apart. Check the sample age when comparing screens.
 
-A dash means unavailable. A measured zero appears as zero. **Readings expire after 45 seconds** and clear on session or connector changes. **Offline** means the connection failed or the last verified bridge update is over 15 seconds old.
+A dash means unavailable. A measured zero appears as zero. **Readings expire after 45 seconds** and clear on session or connector changes. **Offline** means the bridge reported a disconnection. **No update** means the editor has no bridge update from the last 15 seconds. Check the vehicle before relying on a change in the tile.
 
 An outlet can stay **On** while charging is paused. A timed-out command can still take effect. Check power in the car and use the vehicle controls to stop if needed.
 
 ### When the session is unclear
 
+A wallbox can answer the bridge while withholding connector status. In **Checks → Live monitoring**, **Unverified** means the bridge cannot yet confirm the reporting settings. **Waiting for status** means the wallbox confirmed the settings but the connector state is still unknown. Dashes are missing values. Check the vehicle before taking any action. See [Connected without a connector report](INSTALL.md#connected-without-a-connector-report) for an example and the automatic checks.
+
 If **Start was not confirmed** or **Stop was not confirmed** appears, check the vehicle before doing anything else. Use its controls to stop power if necessary. A command may have reached the charger even when its reply was lost. The bridge asks for connector evidence without repeating the command. The warning can survive an OCPP reconnect during the same child process. Restarting the child clears this temporary warning and does not prove the command succeeded.
 
 A recovered session can still be **On** when the car has paused. After an outage the plugin checks the recovered switch value on the Matter endpoint before making it reachable again. Apple Home can take longer to display the update.
 
-After a Home Stop, the charger can acknowledge the command and confirm that the matching transaction ended before it reports the next connector state. When the previous status is still fresh, Home can show **Off** during this gap. The bridge clears the old measurements and waits for connector confirmation before completing the command. The display expires at the earlier of the original 6.5-second command deadline and the previous status expiry. A conflicting message or disconnect can clear it sooner. Always verify power in the car if the stop is in doubt.
+**Home Stop confirmed** means the wallbox accepted the request and reported a matching, dated end with reason Remote. The two messages can arrive in either order during the command window. Home can show Off for up to 90 seconds from that end while waiting for the next connector report. Status stays unknown, the old watts clear and a new Start stays unavailable. A disconnect, conflicting report or change in authority can end this display sooner. Heartbeats and repeated end reports cannot extend it.
 
-A connected wallbox can keep sending meter reports after a confirmed Stop. If the bridge cannot match them to a known session, **Checks** explains the mismatch. The plugin withholds that stream’s measurements. Home cannot stop an unidentified transaction. A fresh Start may be available under the conditions below. A tap can fail even when Home has a current reading.
+An end without a remote reason can appear briefly while the command waits for status. A lone acknowledgement does not prove the session ended. If the stop is uncertain, check the car before issuing any other command.
+
+A connected wallbox can keep sending meter reports after a confirmed Stop. If the bridge cannot match them to a known session, **Checks** explains the mismatch. An independently verified zero can still appear under **Connector only**. The session meter remains empty until the transaction is confirmed. Home cannot stop an unidentified transaction. A fresh Start may be available under the conditions below. A tap can fail even when Home has a current reading.
 
 - **On** can come from a fresh Charging report. An open, verified session can also stay On while the vehicle draws zero.
-- **Off** can appear in card-free mode after a confirmed Stop on the same cable. The preview requires fresh zero active power reports from one stream with a new, timestamped **SuspendedEVSE** report between them. Either an outlet total or all three outlet phases must show zero. Two reports normally suffice. If the meter also shows current, the bridge requires three zero-power readings and an unchanged imported energy register spanning at least 15 seconds. A pause reported by the car, a single zero or a missing measurement cannot establish this. Use the vehicle to check power.
+- **Off** can appear in card-free mode after a confirmed Stop on the same cable. The plugin requires fresh zero active power reports from one stream with a new, timestamped **SuspendedEVSE** report between them. Either an outlet total or all three outlet phases must show zero. Two reports normally suffice. If the meter also shows current, the bridge requires three zero-power readings and an unchanged imported energy register spanning at least 15 seconds. A pause reported by the car, a single zero or a missing measurement cannot establish this. Use the vehicle to check power.
 - **No Response** remains possible when the evidence is insufficient, conflicting or stale. The plugin discards this display evidence on disconnect. A meter reference alone never restores control.
 
 If one 15-second reading is missed, the next matching zero with unchanged energy can keep an already confirmed **Off** visible. That reading expires 45 seconds after the last full confirmation. It cannot enable Start or Stop. A conflicting reading clears it immediately.
@@ -73,23 +93,35 @@ Check actual power in the vehicle and use the vehicle controls to stop if needed
 
 ### Starting again without unplugging
 
-In this preview you can use the regular **On** control in Apple Home. **Checks** shows what the bridge can verify. There is no daily reset or recovery action in Plugin Config.
+Use the regular **On** control in Apple Home. **Checks** shows what the bridge can verify. There is no daily reset or recovery action in Plugin Config.
 
 Only request **On** if you want the car to charge now. A command from a paired controller or automation can start charging immediately. Check power in the vehicle. If you need to keep a scheduled session unchanged, leave the tile alone.
 
-The bridge checks for a previously confirmed Stop on the same cable, verified Default ID mode 2 and fresh evidence of a charger-side pause. It needs three zero-power samples with unchanged imported energy over at least 15 seconds and a new charger status between samples. A wallbox that reports only cumulative energy cannot qualify. The bridge rechecks Default ID before sending a command.
+The bridge checks for a confirmed Stop less than 48 hours ago on the same cable, verified Default ID mode 2 and fresh evidence of a charger-side pause. It needs three zero-power samples with unchanged imported energy over at least 15 seconds and a new charger status between samples. A wallbox that reports only cumulative energy cannot qualify. The bridge rechecks Default ID before sending a command.
 
 Only closing a declined transaction requires the station's [invalid-ID policy](https://wiki.teltonika-energy.com/view/OCPP_1.6_JSON_guide#OCPP_IMPLEMENTATION) to be verified off. The bridge leaves the setting unchanged. The child log lists the result under **Paused session check** without exposing transaction numbers or readings.
 
 | What the bridge verified | What a single Home On can do |
 | --- | --- |
 | A current meter stream exactly matches a request this bridge declined after the earlier Stop | Close only that declined transaction. Wait for acceptance, a matching stop event and a newer ready connector report, then request one fresh session. The earlier transaction may end even if the new Start fails. |
-| The earlier Stop predates session history | Request a new session only. If the previous transaction still occupies the connector, the wallbox may decline. No Stop targets the unknown ID. |
+| The earlier Stop predates session history, or the saved history matches that Stop and contains ended IDs but no refusal | Request a new session only. If the previous transaction still occupies the connector, the wallbox may decline. No Stop targets the unknown ID. |
 | Contradictory readings, a different ID from the recorded refusal or a missing prerequisite | Keep control blocked. Home can still show the last verified state. |
 
-A matching stop event from the wallbox itself can clear a recorded refusal. No background task starts or stops a charge. A recovery request has one shared 6.5-second window. Off cancels an unsent Start. Once transmitted, a command can still take effect. Check the car after any failed or interrupted request. The plugin never retries it on its own.
+Version 0.2.1 could save the Stop and miss the next declined request when **Preparing** was missing or shared the Stop timestamp. Version 0.2.2 can record the decline if a verified Stop just occurred on this connection, the energy readings match and the events are in order. A meter ID alone never permits Stop.
 
-These are simulator results. A real wallbox may require a normal disconnect before it accepts another Start. Keep your pairing and vehicle settings in place.
+The wallbox can also report that the paused transaction ended on its own. For a saved Stop without a refusal, the bridge requires a fresh end event matching the verified stream and unchanged energy, then waits for a new connector status. It sends no command in response. A matching end can also clear a recorded refusal.
+
+While the connector is paused, the bridge can check the previously enabled meter settings without changing them. It withholds live values until it can match a current session. **On** at 0 W can represent a confirmed session with a full car.
+
+The charger reports a transaction number in a session meter sample. A station-wide sample can omit it. **HomeKit and Matter both use connector evidence for recovery**, even with Live monitoring off. The optional display has no role in deciding which transaction Home may stop. A missing power value is unknown. If the total says zero while an outlet phase reports imported power, the plugin withholds the total.
+
+With verified live monitoring and a connector waiting in Preparing, the bridge can request one meter sample if the read channel is free. A charger may decline or send a meter message without a session ID. **Connection history** counts incoming messages. The outlet shows watts only for valid samples linked to a confirmed transaction.
+
+No background task sends a remote Start or Stop. A recovery request has one shared 6.5-second Home deadline. A matching transaction can arrive later on the same connection if the station already accepted the Preparing request and its exact tag was authorized before that deadline. The extra observation ends at 10 seconds and never triggers another command. Off cancels an unsent Start. Once transmitted, a command can still take effect. Check the car after any failed or interrupted request. The plugin never retries it on its own.
+
+If the wallbox reconnects to the same running bridge shortly after a verified pause, it may report **Preparing** without further meter readings. With a saved Stop and no refusal record, the bridge can allow a separate request after two fresh, dated Preparing reports at least 15 seconds apart. A single report, a heartbeat or a repeated timestamp cannot qualify. These two reports alone never start a session. When there is no unresolved reference, a verified Default ID charger can independently request fresh authorization and a new session on the same cable. Home Off ends only the current session. A new meter report or conflicting status cancels this path before the transaction is confirmed. No command targets the old reference.
+
+In the hardware test of preview 1, the station rejected a fresh Start while paused. Preview 2 opened and closed a paused session, then lost track of a later end during a reconnect. Later previews also test recovery when the wallbox resumes with meter reports and skips startup events. A real wallbox may require a normal disconnect before it accepts another Start. Keep your pairing and vehicle settings in place.
 
 ## Restore original reporting
 

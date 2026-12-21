@@ -117,7 +117,13 @@ test('An uncertain transport blocks new Home writes, retaining independent readi
   f.s.suspendWrites()
   await assert.rejects(f.s.write(true),/unconfirmed/)
   assert.equal(f.s.read().canStart,false)
-  assert.equal(f.start().idTagInfo.status,'Accepted')
+  assert.equal(f.start().idTagInfo.status,'Invalid')
+  assert.equal(f.s.transaction,null)
+  f.s.transportUncertain=false
+  f.tick()
+  const fresh=f.start()
+  assert.equal(fresh.idTagInfo.status,'Accepted')
+  f.s.suspendWrites()
   f.status('Charging')
   assert.equal(homeValue(f.s.read(),'on'),true)
   assert.equal(f.s.read().canStop,false)
@@ -127,7 +133,7 @@ test('An uncertain transport blocks new Home writes, retaining independent readi
   const stop=f.s.write(false)
   f.s.suspendWrites()
   f.ack()
-  f.stop()
+  f.stop(fresh.transactionId)
   f.status('Finishing')
   await stop
   assert.equal(f.actions().length,1)

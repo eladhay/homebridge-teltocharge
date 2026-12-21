@@ -98,7 +98,7 @@ test('Both Home outlets carry only Off across one missed zero, then expire at th
   await outlet.close()
 })
 
-test('Home keeps a matched Stop visible while the connector catches up, without retaining watts or granting Start',async t=>{
+for(const remote of [false,true])test('Home keeps a matched Stop visible while the connector catches up, without retaining watts or granting Start · remote reason '+remote,async t=>{
   const {api,matter,device,cluster,connection,outlet,hap}=await outlets(t)
   const sample={at:Date.now(),powerW:7200,currentA:30,voltageV:240,energyWh:222}
   const f=pause(connection.station,{legacy:true})
@@ -120,13 +120,19 @@ test('Home keeps a matched Stop visible while the connector catches up, without 
   await publish(sample)
   assert.deepEqual(await hap.read(),[true,true])
   f.tick()
-  f.call('StopTransaction',{transactionId:tx.transactionId,meterStop:222,reason:'Remote',timestamp:f.s.iso()})
+  f.call('StopTransaction',{transactionId:tx.transactionId,meterStop:222,...(remote?{reason:'Remote'}:{}),timestamp:f.s.iso()})
   // Even if the old meter passes a wall-clock age test it is no longer
-  // applicable, and the Stop promise still needs a connector status.
+  // applicable. A missing remote reason still needs connector status.
   await publish(sample)
+  // Homebridge 1 has no asynchronous Matter publication. Let the Stop
+  // promise settle before checking it, without advancing the station clock.
+  await turn()
   assert.equal(f.s.read().status,'Unknown')
-  assert.equal(f.s.read().on,null)
-  assert.equal(completed,false)
+  assert.equal(f.s.read().on,remote?false:null)
+  assert.equal(completed,remote)
+  assert.equal(f.s.read().canStart,false)
+  assert.equal(f.s.read().canStop,false)
+  assert.equal(f.s.read().pending,remote?null:'stop')
   assert.deepEqual(await hap.read(),[false,false])
   assert.equal(hap.on.value,false)
   assert.equal(hap.use.value,false)
@@ -135,9 +141,9 @@ test('Home keeps a matched Stop visible while the connector catches up, without 
     assert.equal((await cluster('onOff')).onOff,false)
     assert.equal((await cluster('electricalPowerMeasurement')).activePower,null)
     assert.equal((await cluster('electricalEnergyMeasurement')).cumulativeEnergyImported,null)
-    await assert.rejects(matter.invoke(device.endpoint,'on'),api.matter.status.Busy)
+    await assert.rejects(matter.invoke(device.endpoint,'on'),remote?api.matter.status.InvalidInState:api.matter.status.Busy)
   }
-  await assert.rejects(hap.write(true,{isAuthenticated:()=>true}),code=>code===api.hap.HAPStatus.RESOURCE_BUSY)
+  await assert.rejects(hap.write(true,{isAuthenticated:()=>true}),code=>code===(remote?api.hap.HAPStatus.NOT_ALLOWED_IN_CURRENT_STATE:api.hap.HAPStatus.RESOURCE_BUSY))
   f.tick();f.status('Finishing')
   assert.equal(await stop,undefined)
   await publish(null)
@@ -178,6 +184,75 @@ test('A heartbeat gap preserves fresh Off, a new connection requires identificat
   f.tick();f.status('Preparing')
   await verify(true)
   assert.deepEqual(f.sent,[])
+  assert.deepEqual(connection.commands,[])
+  await outlet.close()
+})
+
+for (const reconnected of [false,true]) test('Home requests and ends a new 0 W session without unplugging, after '+
+  (reconnected?'a rejection and reconnect':'a recorded Stop'),async t=>{
+  const {matter,device,cluster,connection,outlet,hap}=await outlets(t)
+  const f=pause(connection.station,{stoppedOnly:true})
+  const publish=()=>outlet.update(f.s.read(),null)
+  const check=async on=>{
+    await publish()
+    assert.deepEqual(await hap.read(),[on,false])
+    if(matter){
+      assert.equal((await cluster('bridgedDeviceBasicInformation')).reachable,true)
+      assert.equal((await cluster('onOff')).onOff,on)
+    }
+  }
+  async function request(value,steps){
+    const result=matter?matter.invoke(device.endpoint,value?'on':'off'):
+      hap.write(value,{isAuthenticated:()=>true})
+    try{
+      await turn()
+      steps()
+      await result
+    }finally{
+      if(f.s.pending||f.s.paused.active)f.s.detach()
+      await result.catch(()=>{})
+    }
+  }
+  await check(false)
+  assert.deepEqual(f.actions(),[])
+  if(reconnected){
+    await assert.rejects(request(true,()=>{
+      f.cfg()
+      f.reply({status:'Rejected'})
+    }))
+    await check(false)
+    assert.equal(f.actions().length,1)
+    f.s.suspendWrites();f.s.detach();f.connect();f.tick();f.boot()
+    f.tick();f.status('Preparing')
+    assert.equal(f.s.read().canStart,false)
+    f.tick(55000);f.status('Preparing')
+    await check(false)
+    assert.equal(f.actions().length,1)
+  }
+  const offset=reconnected?1:0
+  let tx
+  await request(true,()=>{
+    assert.deepEqual(f.sent.at(-1)[3].key,['PlugAndChargeNoAuth'])
+    f.cfg()
+    assert.deepEqual(f.actions().slice(offset).map(x=>x[2]),['RemoteStartTransaction'])
+    f.ack()
+    f.tick()
+    tx=f.start(f.actions()[offset][3].idTag)
+    assert.equal(tx.idTagInfo.status,'Accepted')
+    assert.ok(![301,302].includes(tx.transactionId))
+    f.status('SuspendedEV')
+  })
+  await check(true)
+  await request(false,()=>{
+    assert.deepEqual(f.actions()[offset+1].slice(2),['RemoteStopTransaction',{transactionId:tx.transactionId}])
+    f.ack()
+    f.tick()
+    f.stop(tx.transactionId)
+    f.tick()
+    f.status('Finishing')
+  })
+  await check(false)
+  assert.equal(f.actions().length,offset+2)
   assert.deepEqual(connection.commands,[])
   await outlet.close()
 })

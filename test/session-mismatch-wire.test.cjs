@@ -13,7 +13,7 @@ const {issueCertificate}=require(join(source,'lib/certificates'))
 const {readCommission}=require(join(source,'lib/commission'))
 const {createSetup}=require(join(source,'lib/setup'))
 
-test('After Stop, unmatched meter references cannot restore control before a new plug-in',
+test('Ended IDs and streams conflicting with a recorded refusal cannot restore control before a new plug-in',
   {timeout:20000},async t=>{
     const storage=fs.mkdtempSync(join(tmpdir(),'telto-mismatch-'))
     const dir=join(storage,'teltocharge')

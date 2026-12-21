@@ -301,6 +301,19 @@ async function verify(browser){
       assert.ok(await el('#tc').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
       assert.deepEqual(meterRequests,[])
     }
+    report('2','Unknown',{recognized:true,connectorAt:null,session:false,pending:false,
+      canStart:false,canStop:false,uncertain:true,monitoring:false,reporting:{state:'unverified',busy:false},
+      reconnect:{status:'rejected',meter:'rejected',phase:'quiet',heartbeat:true}})
+    const advisory=/declined all three status requests and the meter check/
+    assert.equal(routes['/state']().live.reconnect?.status,'rejected')
+    await reload();await click('step-4')
+    assert.match(await el('#tc-check-status').innerText(),advisory)
+    assert.equal(await el('#tc-connection').innerText(),'Connected')
+    await capture('reconnect')
+    await click('monitor')
+    assert.match(await el('#tc-meter-body').innerText(),advisory)
+    assert.equal(await el('#tc-meter-state').innerText(),'Unverified')
+    assert.deepEqual(meterRequests,[])
     for(const resume of ['new','matched']){
       report('2','SuspendedEVSE',{resume,sessionMismatch:true,displayStopped:true,
         session:false,pending:false,uncertain:true,canStart:true,canStop:false,nativeActive:true})

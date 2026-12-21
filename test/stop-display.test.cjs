@@ -26,7 +26,7 @@ function lab(t,{status='Charging',dated=true}={}){
   assert.equal(tx.idTagInfo.status,'Accepted')
   tick(1000);report(status)
   const stop=(options={},id)=>call('StopTransaction',{transactionId:tx.transactionId,
-    timestamp:stamp(),reason:'Remote',meterStop:15,...options},id)
+    timestamp:stamp(),meterStop:15,...options},id)
   const write=()=>{
     const result=s.write(false).then(()=> 'confirmed',error=>error.message)
     assert.deepEqual(sent[0].slice(2),['RemoteStopTransaction',{transactionId:tx.transactionId}])
@@ -38,7 +38,7 @@ function lab(t,{status='Charging',dated=true}={}){
     allow:value=>{allowed=value},jump:ms=>{offset=ms}}
 }
 
-test('Only a matched and acknowledged Stop bridges the gap to the connector report',async t=>{
+test('An end with no reason can only bridge the pending write until a connector report',async t=>{
   for(const status of ['Charging','SuspendedEV','SuspendedEVSE']){
     const f=lab(t,{status})
     const request=f.write()
@@ -46,7 +46,7 @@ test('Only a matched and acknowledged Stop bridges the gap to the connector repo
     assert.equal(f.display()[0],true)
     f.stop({transactionId:999})
     assert.equal(f.display()[0],true)
-    f.tick(500);f.stop({reason:status==='Charging'?'Remote':undefined})
+    f.tick(500);f.stop()
     assert.deepEqual(f.display(),[false,false])
     const current=f.s.read()
     assert.equal(current.stopDisplay,true)
@@ -105,15 +105,14 @@ test('A slow binding check and a clock rollback cannot revive a closing display'
 })
 
 test('No closing display on an early, late, unrelated or unacknowledged end',async t=>{
-  for(const reason of ['independent','rejected','before-ack','old','future','untimed','fault','late']){
+  for(const reason of ['independent','rejected','missing-ack','old','future','untimed','fault','late']){
     const f=lab(t,{dated:reason!=='untimed'})
     f.tick(2000)
     const request=reason==='independent'?null:f.write()
-    if(request && reason!=='before-ack')f.ack(reason==='rejected'?'Rejected':'Accepted')
+    if(request && reason!=='missing-ack')f.ack(reason==='rejected'?'Rejected':'Accepted')
     if(reason==='late')f.tick(6500)
     const timestamp=f.stamp(reason==='old'?-2000:reason==='future'?1000:0)
     f.stop({timestamp,reason:reason==='fault'?'EmergencyStop':'Remote'})
-    if(reason==='before-ack')f.ack()
     assert.deepEqual(f.display(),[null,null],reason)
     assert.equal(f.s.read().stopDisplay,undefined)
     f.s.detach()
@@ -152,4 +151,115 @@ test('A new boundary or contradictory evidence retires Off without granting anot
     assert.equal(await request,'unknown')
     assert.equal(f.sent.length,1)
   }
+})
+
+for(const order of ['ack before end','end before ack']){
+  for(const lag of [0,2000,3000]){
+    test('A Remote end settles Home Off while connector status is missing · '+order+' · '+lag,async t=>{
+      const f=lab(t,{status:'SuspendedEV'})
+      f.tick(15000)
+      const result=f.write()
+      if(order==='ack before end')f.ack()
+      f.tick(800)
+      const stamp=f.stamp(-800-lag)
+      f.stop({timestamp:stamp,reason:'Remote'})
+      if(order==='end before ack'){
+        assert.equal(f.s.read().stopDisplay,undefined)
+        f.tick(150);f.ack()
+      }
+      assert.equal(f.s.read().pending,null)
+      assert.equal(await result,'confirmed')
+      const limit=Date.parse(stamp)+90000
+      f.report('Available',0)
+      for(const gap of [0,6500,49000]){
+        f.tick(gap)
+        const row=f.s.read()
+        assert.equal(row.status,'Unknown')
+        assert.equal(row.stopDisplayUntil,limit)
+        assert.equal(row.stopDisplay,true)
+        assert.equal(row.on,false)
+        assert.equal(row.inUse,false)
+        assert.equal(row.canStart,false)
+        assert.equal(row.canStop,false)
+        await assert.rejects(f.s.write(true))
+        assert.deepEqual(f.display(),[false,false])
+      }
+      f.report('Finishing')
+      assert.equal(f.s.read().stopDisplay,undefined)
+      assert.equal(f.s.read().canStart,true)
+      assert.equal(f.sent.length,1)
+    })
+  }
+}
+
+test('A confirmed end expires once without fresh status, even with retries',async t=>{
+  const f=lab(t)
+  f.tick(5000)
+  const result=f.write()
+  f.ack()
+  const stamp=f.stamp()
+  f.stop({timestamp:stamp,reason:'Remote'},'end')
+  assert.equal(f.s.read().pending,null)
+  assert.equal(await result,'confirmed')
+  f.tick(89999);f.call('Heartbeat',{});f.stop({timestamp:stamp,reason:'Remote'},'end')
+  assert.deepEqual(f.display(),[false,false])
+  f.tick(1)
+  assert.deepEqual(f.display(),[null,null])
+  assert.equal(f.s.read().canStart,false)
+  assert.equal(f.sent.length,1)
+})
+
+test('Revoke confirmed end display on contrary evidence or an authority change',async t=>{
+  for(const kind of ['charger fault','site fault','renewed meter','new start','detached','transport','binding','clock','fresh charge','boot']){
+    const f=lab(t)
+    const result=f.write()
+    f.ack();f.stop({reason:'Remote'})
+    assert.equal(f.s.read().pending,null)
+    assert.equal(await result,'confirmed')
+    assert.deepEqual(f.display(),[false,false])
+    f.tick(100)
+    if(kind==='charger fault')f.report('Faulted')
+    if(kind==='site fault')f.report('Faulted',0)
+    if(kind==='renewed meter')f.call('MeterValues',{connectorId:1,transactionId:802,
+      meterValue:[{timestamp:f.stamp(),sampledValue:[{value:'1'}]}]})
+    if(kind==='new start')f.start()
+    if(kind==='detached')f.s.detach()
+    if(kind==='transport')f.s.suspendWrites()
+    if(kind==='binding')f.allow(false)
+    if(kind==='clock')f.jump(-1000)
+    if(kind==='fresh charge')f.report('Charging')
+    if(kind==='boot')f.boot()
+    assert.equal(f.s.read().stopDisplay,undefined,kind)
+    f.allow(true);f.jump(0)
+    assert.equal(f.s.read().stopDisplay,undefined,kind)
+    assert.equal(f.sent.length,1)
+  }
+})
+
+for(const status of ['Charging','SuspendedEV','SuspendedEVSE']){
+  test('An earlier end cannot hide later '+status+' after Stop dispatch',async t=>{
+    const f=lab(t,{status:'SuspendedEV'})
+    f.tick(10000)
+    const result=f.write()
+    f.ack()
+    const timestamp=f.stamp()
+    f.tick(1000);f.report(status)
+    f.tick(400);f.stop({timestamp,reason:'Remote'})
+    assert.equal(f.s.read().stopDisplay,undefined)
+    assert.equal(f.s.read().canStart,false)
+    f.tick(6500)
+    assert.equal(await result,'unknown')
+    assert.equal(f.sent.length,1)
+    assert.notEqual(f.display()[0],false)
+  })
+}
+
+test('Preparing before the matching Remote end cannot authorize the next Start',async t=>{
+  const f=lab(t)
+  const request=f.write()
+  f.ack();f.tick(100);f.report('Preparing');f.tick(1200);f.stop({reason:'Remote'})
+  const ready=f.s.read().canStart
+  f.tick(6501);await request
+  assert.equal(ready,false)
+  assert.equal(f.sent.length,1)
 })

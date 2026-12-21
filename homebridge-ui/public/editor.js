@@ -33,9 +33,11 @@
     return [{...prior,matterOutlet:enabled}]
   }
   const waitForStatus='Keep the car unplugged. Wait in Checks for a new Available report from the charger, then refresh. Access changes need a report no more than 15 seconds old.'
-  const connectorAge=l=>Number.isSafeInteger(l?.connectorAt) && l.connectorAt>0 &&
-    l.connectorAt<=l.at && l.at<=Date.now()?Date.now()-l.connectorAt:Infinity
+  const connectorAge=(l,now=Date.now())=>Number.isSafeInteger(l?.connectorAt) && l.connectorAt>0 &&
+    l.connectorAt<=l.at && l.at<=now?now-l.connectorAt:Infinity
   function connectorLabel(l) {
+    const now=Date.now()
+    if(meterSession(l,now))return 'Connector status unknown · Meter report '+Math.ceil((now-l.meterAt)/1000)+' s ago'
     const age=connectorAge(l)
     return Number.isFinite(age)?'Charger report '+Math.ceil(age/1000)+' s ago':'Charger report age unknown'
   }
@@ -58,7 +60,11 @@
       <small>Missing, unsupported or timed-out readings stay unknown. This check leaves all five settings unchanged.</small></details>`
   }
   function sessionLine(l,connector=l.connector,resume=false) {
-    if(connector==='Unknown'&&!l.pending)return 'Session status unknown'
+    if(connector==='Unknown'){
+      if(confirmedEnd(l))return 'Home Stop confirmed'
+      if(meterSession(l))return 'Session confirmed by meter reports · '+(l.pending?'Request pending':'Stop available')
+      return 'Session status unknown'+(l.pending?' · Request pending':'')
+    }
     const session=l.session?(l.recovered?'Session recovered':'Session confirmed'):
       connector==='Charging'?'Charger reports charging':'No confirmed session'
     const control=l.pending?'Request pending':l.canStop?'Stop available':
@@ -74,15 +80,38 @@
   const phaseNames=['L1','L2','L3','N','L1-N','L2-N','L3-N','L1-L2','L2-L3','L3-L1']
   const activeConnectors=['Charging','SuspendedEV','SuspendedEVSE']
   const idleConnectors=['Available','Preparing','Finishing']
+  const connectorLifetime=120000
   const meterLifetime=45000
+  const connectorMeterLifetime=30000
   const format=new Intl.NumberFormat(undefined,{maximumSignificantDigits:9})
-  const available=(l,now)=>l?.listening===true&&l.authenticated===true&&l.identified===true&&!l.error&&
-    Number.isSafeInteger(l.at)&&l.at>0&&l.at<=now&&now-l.at<=15000
-  function currentConnector(l){
-    if(!available(l,Date.now()))return 'Unknown'
-    // Match Station.read() for active states. A station fault can arrive without a connector timestamp.
-    if(activeConnectors.includes(l.connector))return connectorAge(l)<120000?l.connector:'Unknown'
-    return [...idleConnectors,'Faulted','Unavailable','Reserved'].includes(l.connector)?l.connector:'Unknown'
+  const currentReport=(l,now)=>Number.isSafeInteger(l?.at)&&l.at>0&&l.at<=now&&now-l.at<=15000
+  const available=(l,now)=>currentReport(l,now)&&l.listening===true&&l.authenticated===true&&l.identified===true&&!l.error
+  function confirmedEnd(l,now=Date.now()){
+    return available(l,now)&&l.stopDisplay===true&&Number.isSafeInteger(l.stopDisplayUntil)&&
+      l.stopDisplayUntil>now&&l.stopDisplayUntil<=l.at+90000&&l.connector==='Unknown'&&l.connectorAt===null&&
+      l.session===false&&l.uncertain===false&&l.pending===false&&l.canStart===false&&l.canStop===false&&
+      !l.unconfirmed&&!l.sessionMismatch&&!l.meterBacked&&!l.meter&&!l.connectorMeter
+  }
+  // The bridge can confirm the transaction even when the charger withholds
+  // its status. Keep the evidence clock independent of optional live power.
+  function meterSession(l,now=Date.now()){
+    return available(l,now)&&l.meterBacked===true&&l.connector==='Unknown'&&l.connectorAt===null&&
+      l.session===true&&l.recovered===true&&l.uncertain===false&&l.canStart===false&&
+      (l.pending===true||l.pending===false&&l.canStop===true)&&
+      Number.isSafeInteger(l.meterAt)&&l.meterAt>0&&l.meterAt<=l.at&&now-l.meterAt<meterLifetime
+  }
+  function connectionIssue(l,now){
+    if(!currentReport(l,now))return 'No update'
+    if(l.error==='disconnected')return 'Offline'
+    if(l.error==='stopped')return 'Stopped'
+    return l.error?'Check setup':'Waiting'
+  }
+  function currentConnector(l,now=Date.now()){
+    if(!available(l,now))return 'Unknown'
+    // Match Station.read(). A station fault can arrive without a connector timestamp.
+    if(activeConnectors.includes(l.connector)||idleConnectors.includes(l.connector))
+      return connectorAge(l,now)<connectorLifetime?l.connector:'Unknown'
+    return ['Faulted','Unavailable','Reserved'].includes(l.connector)?l.connector:'Unknown'
   }
   const pauseLabel=connector=>connector==='SuspendedEV'?'Paused by the car':connector==='SuspendedEVSE'?'Paused by the charger':''
   function canResume(s){
@@ -92,7 +121,26 @@
       l.uncertain===true&&l.pending===false&&l.session===false&&l.canStart===true&&l.canStop===false&&
       ['new','matched'].includes(l.resume)
   }
-  function retryNotice(l){
+  // Only the bridge can establish a flat register across multiple reports.
+  // Keep this single sample separate from any transaction or control decision.
+  function connectorOnly(l,now){
+    return currentConnector(l,now)==='SuspendedEVSE'&&l.monitoring===true&&
+      l.reporting?.state==='enabled'&&!l.reporting.busy&&l.session===false&&l.uncertain===true&&
+      l.pending===false&&l.sessionMismatch===true&&l.displayStopped===true&&l.canStop===false
+  }
+  function connectorSample(l,now){
+    const sample=l?.connectorMeter
+    if(!sample||!connectorOnly(l,now)||!Number.isSafeInteger(sample.at)||sample.at<=0||sample.at>l.at||
+      !Number.isFinite(sample.energyWh)||sample.energyWh<0)return null
+    const phasePower=p=>sample.phases?.[p]?.powerW
+    if(phaseNames.some(p=>phasePower(p)!=null&&phasePower(p)!==0))return null
+    if(sample.powerW===0||sample.powerW==null&&['L1','L2','L3'].every(p=>phasePower(p)===0))return sample
+    return null
+  }
+  function meterCheckNotice(l){
+    if(l?.connector==='Unknown'&&!l.monitoring&&l.reconnect?.status==='rejected'&&
+        ['timeout','unsupported','failed','conflict'].includes(l.reporting?.state))
+      return 'Reporting settings could not be confirmed. This check cannot change settings.'
     if(l?.reporting?.state!=='timeout')return ''
     if(l.reporting.retry==='waiting')return 'The meter check timed out. The bridge will check again automatically when the connection is ready. No settings were changed.'
     if(l.reporting.retry==='ended')return 'Meter checks ended without confirmation. Check the connection and reporting settings. No settings were changed.'
@@ -101,6 +149,19 @@
   function commandWarning(l){
     const action=l?.unconfirmed==='start'?'Start':l?.unconfirmed==='stop'?'Stop':''
     return action?action+' was not confirmed. Check power in the vehicle and use its controls to stop if needed. The plugin will not retry automatically.':''
+  }
+  function connectorAdvice(s){
+    const l=s.live
+    if(!available(l,Date.now())||l.pending||currentConnector(l)!=='Unknown'||meterSession(l))return ''
+    const read=l.reconnect
+    let reason='Waiting for a fresh connector report.'
+    if(!confirmedEnd(l)&&l.connector==='Unknown'&&read?.status==='rejected'){
+      reason='The charger declined all three status requests'+(read.meter==='rejected'?' and the meter check.':'.')
+      if(read.heartbeat===true)reason+=' A heartbeat confirms only the connection.'
+      else if(read.phase==='quiet')reason+=' The bridge has paused optional checks to allow a heartbeat.'
+      else if(read.phase==='checking')reason+=' The bridge is checking again.'
+    }
+    return reason+(s.mode==='manual'?' Home Start and Stop are unavailable. Check power in the vehicle and use its controls to stop if needed.':'')
   }
   function sessionAdvice(s){
     const l=s.live
@@ -115,8 +176,11 @@
     const reason=l.sessionMismatch===true?'Homebridge can’t match the meter report to a known session.':'The session is uncertain.'
     const hint=l.displayStopped===true&&l.sessionMismatch===true&&l.connector==='SuspendedEVSE'?
       'Home can show Off after a confirmed stop and fresh zero-power readings. ':'Home may still show charging status. '
-    return 'The charger is connected. '+reason+' '+hint+
-      'Start, Stop and live readings are unavailable. Check power in the car and use its controls to stop if needed.'
+    const now=Date.now(),sample=connectorSample(l,now)
+    const unavailable=sample&&now-sample.at<connectorMeterLifetime?'Start and Stop are unavailable. ':
+      'Start, Stop and live readings are unavailable. '
+    return 'The charger is connected. '+reason+' '+hint+unavailable+
+      'Check power in the car and use its controls to stop if needed.'
   }
   function reading(value,unit) {
     if(!Number.isFinite(value))return '<span class="no-value" aria-label="Not reported">—</span>'
@@ -126,11 +190,15 @@
   function meterSnapshot(l,now=Date.now(),expiredAt=null){
     const online=available(l,now)
     const active=online&&l.monitoring===true
-    const session=active&&l.session===true&&!l.uncertain&&activeConnectors.includes(l.connector)
-    const at=session&&(l.meter?.at??expiredAt)
+    const session=active&&l.session===true&&!l.uncertain&&
+      (activeConnectors.includes(currentConnector(l,now))||meterSession(l,now))
+    const connector=connectorSample(l,now)
+    const source=session?l.meter:connector
+    const at=source?.at??(session||connectorOnly(l,now)?expiredAt:null)
     const dated=Number.isSafeInteger(at)&&at>0&&at<=now
-    const stale=dated&&now-at>=meterLifetime
-    const sample=dated&&!stale?l.meter:null
+    const lifetime=session?meterLifetime:connectorMeterLifetime
+    const stale=dated&&now-at>=lifetime
+    const sample=dated&&!stale?source:null
     const paused=online&&['SuspendedEV','SuspendedEVSE'].includes(l.connector)
     let hasData=false
     const tiles=metrics.map(([key,label,unit])=>{
@@ -144,21 +212,26 @@
       return `<div><dt>${label}</dt>${main}${rows.join('')}</div>`
     })
     const busy=online&&l.reporting?.busy===true
-    const retry=online&&!active&&retryNotice(l)
-    const state=!online?'Offline':busy&&!active?'Pending':retry?'Unverified':!active?'Monitoring off':stale?'Stale':!hasData?'No readings':paused?'Paused':'Fresh'
+    const missing=online&&!active&&currentConnector(l,now)==='Unknown'&&!meterSession(l,now)
+    const unverified=online&&!active&&(meterCheckNotice(l)||
+      (l.reporting?.state==='unverified'&&reportingText.unverified))
+    const waiting=missing&&l.reporting?.state==='enabled'
+    const state=!online?connectionIssue(l,now):busy&&!active?'Pending':unverified?'Unverified':waiting?'Waiting for status':!active?'Monitoring off':stale?'Stale':!hasData?'No readings':connector?'Connector only':paused?'Paused':'Fresh'
     const stamp=dated?`<time datetime="${new Date(at).toISOString()}">${html(new Date(at).toLocaleString())}</time>`:''
     const detail=!online?'No recent verified connection. Check the car directly.':
       busy&&!active?'Waiting for the charger to confirm its reporting settings.':
-      retry?retry:!active?'Open Reporting settings below to review live monitoring.':
-      !session?'Readings require a confirmed charging session.':
-      stale?`Last sample ${stamp}. Readings expire after 45 seconds.`:
+      unverified?unverified:waiting?'Reporting settings confirmed. Waiting for a current connector report.':
+      !active?'Open Reporting settings below to review live monitoring.':
+      stale?`Last sample ${stamp}. Readings expire after ${lifetime/1000} seconds.`:
+      !session&&!connector?'Waiting for verified readings from the connector or a confirmed session.':
       !hasData?(stamp?`No supported values in the sample at ${stamp}.`:'Waiting for a meter sample. The charger may report only during a session.'):
-      `Sampled ${stamp} · ${Math.ceil((now-at)/1000)} s ago`
+      `Sampled ${stamp} · ${Math.ceil((now-at)/1000)} s ago`+
+      (connector?'. These readings do not confirm a session or enable Home controls.':'')
     return `<div class="split"><h3>Meter readings</h3>
         <span class="pill ${state==='Fresh'?'ok':stale||!online?'attention':''}" id="tc-meter-state" role="status">${state}</span></div>
       <small>${detail}</small>
       <dl id="tc-meter-values">${tiles.join('')}</dl>
-      <small>A dash means no recent reading. The charger’s energy register can differ from this session’s usage.</small>`
+      <small>A dash means no recent reading. ${session?'The charger’s energy register can differ from this session’s usage.':'The energy register shows the charger’s cumulative usage.'}</small>`
   }
   const reportingText={
     idle:'No change requested.',
@@ -210,14 +283,16 @@
       stopped:'The child bridge stopped. Check its logs before starting it again.'
     })[l.error]
     if(!l.authenticated)return 'Waiting for TeltoCharge. Complete Save & Connect in the phone app. Check that the charger and server share a subnet.'
-    if(!l.identified)return 'Connected. Waiting for a matching charger model and serial number.'+
+    if(!l.identified)return 'Connected. Waiting for a matching charger model and serial number. Upgrading an older installation? See the registration steps in the installation guide.'+
       (s.mode==='manual'?' Charging can begin during reconnection. Check power in the vehicle and use its controls to stop if needed.':'')
     if(l.pending)return 'Waiting for the charger to confirm the last action. Avoid another tap. Check the car directly.'
     if(l.native.rebootRequired)return 'Card-free authorization is blocked. Review the pending change in Access before relying on this charger.'
     if(s.nativeNoAuth && l.native.state==='failed')return 'Unable to read card-free mode. Start is blocked. '+
       (l.canStop?'Stop is available.':'Stop is unavailable. Use the car to stop if needed.')+' Reconnect for a new check.'
     if(s.nativeNoAuth && ['checking','writing','verifying'].includes(l.native.state))return 'Checking the card-free setting. Wait for the verified result before continuing.'
-    if(l.connector==='Unknown')return 'No fresh connector report yet. A network connection alone does not confirm charging status.'
+    if(meterSession(l))return ''
+    if(l.connector==='Unknown'||(s.mode==='manual'&&available(l,Date.now())&&currentConnector(l)==='Unknown'))
+      return connectorAdvice(s)||'No fresh connector report yet.'
     if(['Faulted','Unavailable','Reserved'].includes(l.connector))return 'The connector is unavailable. Check the Teltonika app and resolve the condition before testing.'
     if(s.mode==='manual' && l.session && !l.canStop)return 'Stop is unavailable for this session. Use the vehicle controls to stop and confirm power has dropped.'
     if(l.uncertain || (l.connector==='Charging'&&!l.session&&s.mode==='manual'))
@@ -383,7 +458,7 @@
   function demo(){
     const lost=sim==='Offline',run=sim==='Charging',on=run||sim==='Waiting'
     const at=Date.now()
-    const sample=lost?null:{at,listening:true,authenticated:true,identified:true,monitoring:true,
+    const sample=lost?null:{at,connectorAt:at,listening:true,authenticated:true,identified:true,monitoring:true,
       connector:run?'Charging':on?'SuspendedEV':'Preparing',session:on,
       meter:!on?null:{at,powerW:run?7360:0,energyWh:1028450,currentA:run?32:0,offeredA:32,voltageV:230,temperatureC:run?31.5:24}}
     return `<div class="kicker">Offline example</div><h2>EV Charger Demo</h2>
@@ -458,22 +533,83 @@
       (!s.live?.listening?msg('Wait before Save &amp; Connect. A running listener has not been confirmed. Save the staged settings and start the child bridge first.','attention'):'')+
       actions(go(2,'Security'),go(4,'Check connection →','primary'))
   }
-  function checks(){
+  // A stage records traffic seen by this listener. These labels never feed
+  // connector status, commissioning, or the controls on the Home outlet.
+  const linkStages={
+    tcp:'TCP connection received',outside:'Outside local network',capacity:'Connection limit reached',
+    tls:'TLS handshake completed',tlsFailed:'TLS handshake failed',http:'HTTP request',
+    upgrade:'WebSocket upgrade requested',denied:'WebSocket request denied (403)',
+    conflict:'WebSocket conflict (409)',invalidUpgrade:'Invalid WebSocket upgrade',
+    accepted:'Authenticated OCPP connection',recognized:'Used saved charger registration',
+    boot:'BootNotification message',status:'Connector status message',siteStatus:'Station status message',
+    meter:'MeterValues message',heartbeat:'Heartbeat message',authorize:'Authorization request',
+    authAccepted:'Charging authorization accepted',authDenied:'Charging authorization declined',
+    authAfterStop:'Default ID authorized after Stop',
+    start:'StartTransaction message',stop:'StopTransaction message',otherCall:'Other OCPP request',
+    endRemote:'Reported stop reason · Remote',endPowerLoss:'Reported stop reason · Power loss',
+    endReboot:'Reported stop reason · Reboot',endOther:'Reported stop reason · Other',
+    endUnspecified:'Reported stop reason · Unspecified',
+    readAccepted:'Read request accepted',readRejected:'Read request rejected',readUnsupported:'Unsupported read request',
+    settingsReply:'Settings reply',callError:'OCPP error reply',malformed:'Invalid message',
+    timeout:'Connection timed out',closed:'Connection closed'
+  }
+  function linkHistory(l){
+    const link=l?.link
+    if(!currentReport(l,Date.now())||!Number.isSafeInteger(link?.since)||link.since<=0||link.since>l.at||
+        !link.counts||typeof link.counts!=='object'||Array.isArray(link.counts)||!Array.isArray(link.events))return ''
+    const count=key=>{
+      const n=Object.hasOwn(link.counts,key)?link.counts[key]:0
+      return Number.isSafeInteger(n)&&n>=0?n:'—'
+    }
+    const when=(at,full=false)=>{
+      const date=new Date(at)
+      const showDate=full||date.toDateString()!==new Date(l.at).toDateString()
+      return `<time datetime="${date.toISOString()}">${html(showDate?date.toLocaleString():date.toLocaleTimeString())}</time>`
+    }
+    const recent=link.events.slice(-32).filter(row=>Number.isSafeInteger(row?.at)&&
+      row.at>=link.since&&row.at<=l.at&&typeof row.stage==='string'&&Object.hasOwn(linkStages,row.stage))
+      .slice(-8).reverse().map(row=>`<div class="copyLine"><span>${linkStages[row.stage]}</span><small>${when(row.at)}</small></div>`)
+    const accepted=count('authAccepted'),denied=count('authDenied'),afterStop=count('authAfterStop')
+    const subset=afterStop>0&&afterStop<=accepted?` (including ${afterStop} with Default ID after Stop)`:''
+    return `<small>Since the listener started · ${when(link.since,true)}</small>
+      <p>TCP connections <strong>${count('tcp')}</strong> · TLS handshakes <strong>${count('tls')}</strong> · OCPP connections <strong>${count('accepted')}</strong></p>
+      <p>Boot messages <strong>${count('boot')}</strong> · Connector reports <strong>${count('status')}</strong> · Meter messages <strong>${count('meter')}</strong></p>
+      ${accepted>0||denied>0?`<p>Charging requests accepted <strong>${accepted}</strong>${subset} · Declined <strong>${denied}</strong></p>`:''}
+      <small>Traffic before authentication may come from other devices. Messages alone cannot confirm charging or a Home command.</small>
+      <p><strong>${recent.length?'Recent events · Newest first':'No events yet'}</strong></p>${recent.join('')}`
+  }
+  let priorHistory
+  function updateHistory(){
+    const panel=$('link'),body=$('link-body')
+    const history=linkHistory(s.live)
+    // Leave the disclosure and its focus in place through automatic and
+    // manual refreshes. Repaint only when the actual history changes.
+    if(history!==priorHistory)body.innerHTML=history
+    priorHistory=history
+    panel.hidden=!history
+  }
+  function checkStatus(){
     const l=s.live||{},ok=available(l,Date.now())
     const trouble=problem(s)
     const label=currentConnector(l),pause=pauseLabel(label)
-    return heading('Connection check','Follow the connection from Homebridge to the cable. These checks read the latest bridge report.')+
-      box(statusRow('Dedicated child bridge','Separate from your other accessories',s.child,s.child?'Configured':'Set up required')+
+    const recognized=ok&&l.recognized===true
+    return box(statusRow('Dedicated child bridge','Separate from your other accessories',s.child,s.child?'Configured':'Set up required')+
         statusRow('Secure listener',html(s.address)+ ' · port '+html(s.port),l.listening,l.listening?'Listening':'Waiting')+
         statusRow('OCPP connection','Level 2 · encrypted and authenticated',l.authenticated,l.authenticated?'Connected':'Waiting')+
-        statusRow('Charger identity','Teltonika EVC121 · model and serial',ok,ok?'Verified':'Waiting')+
+        statusRow('Charger identity',recognized?'Same secure profile · earlier model and serial check':'Teltonika EVC121 · model and serial',
+          ok,ok?(recognized?'Recognized':'Verified'):'Waiting')+
         statusRow('Connector 1',(pause?pause+' · ':'')+connectorLabel(l),ok&&label!=='Unknown'&&connectorAge(l)<=15000,label))+
       box(`<div class="split"><strong>${s.mode==='manual'?'Apple Home control':'Inspection only'}</strong>${button('refresh','Refresh','inline')}</div>
         <p>${sessionLine(l,label,canResume(s))}</p>
         <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>
         ${button('monitor','Live monitoring →','inline')}`,'panel')+
       msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
-      offlineDiagnostics(ok?l.offlineSettings:null)+
+      offlineDiagnostics(ok?l.offlineSettings:null)
+  }
+  function checks(){
+    return heading('Connection check','Follow the connection from Homebridge to the cable. These checks read the latest bridge report.')+
+      '<div id="tc-check-status">'+checkStatus()+'</div>'+
+      '<details id="tc-link" hidden><summary>Connection history · Read only</summary><div id="tc-link-body"></div></details>'+
       (!s.child?msg('After saving, choose Plugin Actions → Set Up Child Bridge. Enable Use Child Bridge, save and restart the parent once. Reopen Plugin Config afterward.'):'')+
       (!s.aligned&&s.mode==='manual'&&s.child?tick('reactivate','I verified the unplugged charger and approve reactivating this manual profile, including its existing card-free and tag permissions.'):'')+
       actions(go(3,'Phone'),(!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):''),go(5,'Review access →','primary'))
@@ -483,7 +619,7 @@
     const state=l?.reporting?.state
     const waiting=l?.reporting?.busy&&!['checking','writing','verifying'].includes(state)
     const result=!available(l,Date.now())||!Object.hasOwn(reportingText,state)?'Reporting status unknown.':
-      waiting?'A request is waiting for the bridge. It expires after 30 seconds if the bridge cannot start it.':retryNotice(l)||reportingText[state]
+      waiting?'A request is waiting for the bridge. It expires after 30 seconds if the bridge cannot start it.':meterCheckNotice(l)||reportingText[state]
     const enable=access.enable?`
       <p>Ask this charger to send power, energy, current drawn, current offered, voltage and temperature every <strong>15 seconds</strong>. Actual readings depend on the charger.</p>
       <p>This saves your approval privately for this charger and changes its reporting settings. The changes can persist after the plugin stops. Closing this window or turning off Matter leaves them in place.</p>
@@ -502,11 +638,11 @@
   function monitorBody(){
     const l=s.live,online=available(l,Date.now())
     const connector=currentConnector(l)
-    const warning=commandWarning(l)
+    const warning=commandWarning(l)||connectorAdvice(s)
     return (warning?msg(warning,'attention'):'')+box(meterSnapshot(l,Date.now(),expiredAt))+
       box(`<div class="split"><h3>Charging session</h3><strong>${pauseLabel(connector)||connector}</strong></div>
         <p>${online?sessionLine(l,connector,canResume(s)):'Session status unknown'}</p>
-        <small>${online?connectorLabel(l)+'. ':''}${sessionAdvice(s)||'Check the car to confirm power delivery.'}</small>`,'panel')
+        ${warning?'':`<small>${online?connectorLabel(l)+'. ':''}${sessionAdvice(s)||'Check the car to confirm power delivery.'}</small>`}`,'panel')
   }
   function monitor(){
     settingsMarkup=reporting()
@@ -547,6 +683,7 @@
       ${tick('home','Allow paired HomeKit and Matter controllers and their automations to request Start and Stop.',s.mode==='manual')}
       ${tags?msg('Configured local tags are preserved. Review them privately before changing authorization.','attention'):
         tick('card','Allow card-free operation in verified modes 1 and 2. Anyone who can reach the cable may charge. Power can resume after an outage.',s.nativeNoAuth)+
+        '<p class="hint">With Default ID, Off in Home ends only the current session. The wallbox may request another session immediately on the same cable. The car may wait for its schedule.</p>'+
         (s.nativeNoAuth&&!s.allowDefaultId?tick('legacy','Keep the existing restriction to mode 1. Uncheck only to allow Default ID.',true):'')+
         `<details><summary>Advanced waiting option</summary>${tick('waiting','Allow one explicit Start from SuspendedEVSE after the bridge observes the charger. Only use when no other session exists.',s.allowWaitingStart)}</details>`}
       ${s.nativeNoAuth?tick('restore','If withdrawing card-free access, I have restored the original device mode or deliberately chosen to keep it. The charger setting persists separately.') : ''}
@@ -599,28 +736,42 @@
     secret=''
     if($('secret'))$('secret').value=''
   }
-  function draw(n=screen,keep=false) {
+  function connection(n){
+    // Expire the snapshot in place so an in-flight /state response can
+    // still replace it if the owner hasn't changed views or settings.
+    const now=Date.now()
+    if(n===4&&!currentReport(s.live,now))s.live=null
+    const header=$('connection')
+    const connected=available(s.live,now)
+    const check=n===9||(n===4&&s.child&&s.aligned)
+    header.textContent=n===7?'Simulation':connected?'Connected':check?connectionIssue(s.live,now):s.configured?'Setup saved':'Local setup'
+    header.className='pill'+(connected&&n!==7?' ok':'')
+    // Pages outside Checks and Live monitoring have no background refresh.
+    // Expire only their badge, leaving any form edits intact.
+    if(connected&&![4,7,9].includes(n))
+      expiry=setTimeout(()=>{if(!locked&&!staged&&screen===n)connection(n)},s.live.at+15001-now)
+  }
+  function draw(n=screen) {
     clearTimeout(refresh)
     clearTimeout(expiry)
     expiredAt=null
     const diagnostics=n===4&&$('offline')?.open
-    if(!keep)note()
+    note()
     screen=n
-    const header=$('connection')
-    const connected=n===9||n===4?available(s.live,Date.now()):s.live?.authenticated&&s.live.identified
-    header.textContent=n===7?'Simulation':connected?'Connected':n===9?'Offline':s.configured?'Setup saved':'Local setup'
-    header.className='pill'+(connected&&n!==7?' ok':'')
+    const renderedAt=Date.now()
+    connection(n)
     $('nav').innerHTML=steps.map((label,i)=>button('step-'+i,label,i===(n===9?4:n)?'here':'',
       (!s.configured&&i>2)||(i===2&&!s.configured&&!draft.serial))).join('')
     $('nav').querySelector('.here')?.setAttribute('aria-current','step')
     view.innerHTML=[welcome,bridge,security,phone,checks,access,home,demo,help,monitor][n]()
     if(diagnostics)$('offline').open=true
-    if(n===9)scheduleExpiry()
-    if(n===4||n===9)refresh=setTimeout(poll,5000)
-    if(!keep){
-      const h=view.querySelector('h2,h1')
-      if(h){h.tabIndex=-1;h.focus({preventScroll:true})}
+    if(n===4){priorHistory=undefined;updateHistory()}
+    if(n===4||n===9){
+      scheduleExpiry(renderedAt)
+      refresh=setTimeout(poll,5000)
     }
+    const h=view.querySelector('h2,h1')
+    if(h){h.tabIndex=-1;h.focus({preventScroll:true})}
     host.fixScrollHeight?.()
   }
   function checkRevision(next){
@@ -628,26 +779,53 @@
   }
   // Expire the display independently of /state. A stalled request must not
   // keep an old sample green while the host is waiting for its timeout.
-  function scheduleExpiry(){
+  function scheduleExpiry(renderedAt){
     clearTimeout(expiry)
     const now=Date.now(),l=s.live
-    if(!available(l,now))return
-    const sample=l.meter?.at
-    const deadline=Number.isSafeInteger(sample)&&now-sample<meterLifetime?
-      Math.min(l.at+15001,sample+meterLifetime):l.at+15001
+    // Account for time spent rendering. If a deadline passed while the
+    // DOM was changing, repaint on the next tick and retire the old timer.
+    if(!currentReport(l,renderedAt))return
+    const sample=l.session?(screen===9?l.meter?.at:null):l.connectorMeter?.at
+    const lifetime=l.session?meterLifetime:connectorMeterLifetime
+    let deadline=l.at+15001
+    if(confirmedEnd(l,renderedAt))deadline=Math.min(deadline,l.stopDisplayUntil)
+    if(meterSession(l,renderedAt))deadline=Math.min(deadline,l.meterAt+meterLifetime)
+    if(Number.isSafeInteger(sample)&&renderedAt-sample<lifetime)deadline=Math.min(deadline,sample+lifetime)
+    if(connectorAge(l,renderedAt)<connectorLifetime)deadline=Math.min(deadline,l.connectorAt+connectorLifetime)
     expiry=setTimeout(()=>{
-      if(screen===9&&!staged&&!locked)updateMonitor(s)
+      if(staged||locked)return
+      if(screen===4)updateChecks(s)
+      if(screen===9)updateMonitor(s)
     },Math.max(1,deadline-now))
   }
+  function updateChecks(next){
+    const renderedAt=Date.now()
+    const open=$('offline').open
+    const focused=document.activeElement?.dataset?.action
+    // Keep the approval input outside the live region. Editing it must
+    // never freeze the status, and refreshing status must not steal focus.
+    s=next
+    connection(4)
+    $('check-status').innerHTML=checkStatus()
+    $('offline').open=open
+    updateHistory()
+    if(!s.live&&$('reactivate'))$('reactivate').checked=false
+    if(['refresh','monitor'].includes(focused))
+      $('check-status').querySelector('[data-action="'+focused+'"]')?.focus({preventScroll:true})
+    scheduleExpiry(renderedAt)
+    host.fixScrollHeight?.()
+  }
   function updateMonitor(next){
+    const renderedAt=Date.now()
     const before=s.live
     const changed=before?.meterRevision!==next.live?.meterRevision||before?.monitoring!==next.live?.monitoring
     // /state removes expired samples. Keep just their time while watching
-    // the same connection and session, never a previous measurement.
-    const priorAt=before?.meter?.at??expiredAt
-    expiredAt=!changed&&before?.session&&next.live?.session&&!next.live.uncertain&&
-      before.connector===next.live.connector&&!next.live.meter&&Number.isSafeInteger(priorAt)&&
-      Date.now()-priorAt>=meterLifetime?priorAt:null
+    // the same source. Never carry readings across a session change.
+    const session=before?.session&&next.live?.session&&!next.live.uncertain&&!next.live.meter
+    const connector=connectorOnly(before,renderedAt)&&connectorOnly(next.live,renderedAt)&&!next.live.connectorMeter
+    const priorAt=(connector?connectorSample(before,renderedAt):before?.meter)?.at??expiredAt
+    expiredAt=!changed&&(session||connector)&&before.connector===next.live.connector&&
+      Number.isSafeInteger(priorAt)&&renderedAt-priorAt>=(connector?connectorMeterLifetime:meterLifetime)?priorAt:null
     s=next
     $('meter-body').innerHTML=monitorBody()
     const nextMarkup=reporting()
@@ -659,10 +837,8 @@
       $('meter-settings').innerHTML=nextMarkup
       $('reporting').open=open
     }
-    const online=available(s.live,Date.now())
-    $('connection').className='pill'+(online?' ok':'')
-    $('connection').textContent=online?'Connected':'Offline'
-    scheduleExpiry()
+    connection(9)
+    scheduleExpiry(renderedAt)
     host.fixScrollHeight?.()
   }
   async function poll(){
@@ -674,17 +850,11 @@
       if(screen!==page||s!==prior||busy||staged)return
       checkRevision(next)
       if(page===9)return updateMonitor(next)
-      s=next
-      if(!view.contains(document.activeElement)||document.activeElement.tagName!=='INPUT'){
-        const focused=document.activeElement?.dataset?.action
-        const approved=yes('reactivate')
-        draw(4,true)
-        if(approved&&$('reactivate'))$('reactivate').checked=true
-        if(focused)view.querySelector('[data-action="'+focused+'"]')?.focus({preventScroll:true})
-      }
+      updateChecks(next)
     } catch(e){
       if(screen!==page||s!==prior||busy||staged)return
       if(page===9)updateMonitor({...s,live:null})
+      else updateChecks({...s,live:null})
       showError(e)
     } finally {
       polling=false
@@ -831,8 +1001,8 @@
       const next=await request('state')
       checkRevision(next)
       if(screen===9)return updateMonitor(next)
-      s=next
-      return draw(4)
+      note()
+      return updateChecks(next)
     }
     if(action==='meter-enable'||action==='meter-restore'){
       const op=action.slice(6),meterRevision=s.live?.meterRevision
@@ -934,6 +1104,7 @@
     catch(e){
       showError(e)
       if(screen===9&&!staged&&(locked||button.dataset.action==='refresh'))updateMonitor({...s,live:null})
+      if(screen===4&&!staged&&(locked||button.dataset.action==='refresh'))updateChecks({...s,live:null})
     }
     finally{
       busy=false

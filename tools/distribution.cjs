@@ -17,13 +17,21 @@ function distribution(pkg) {
   for(const k of ['homebridge-plugin','supports-hap','supports-matter'])assert.ok(pkg.keywords.includes(k))
   assert.deepEqual(Object.keys(pkg.scripts).sort(),['check','demo','test'])
   if (pkg.private===true) {
-    assert.match(pkg.version,/^0\.2\.1-preview\.[1-9]\d*$/)
+    assert.match(pkg.version,/^0\.2\.2-preview\.[1-9]\d*$/)
     assert.equal(Object.hasOwn(pkg,'publishConfig'),false)
     return 'preview'
   }
   assert.equal(Object.hasOwn(pkg,'private'),false)
-  assert.equal(pkg.version,'0.2.1')
+  assert.equal(pkg.version,'0.2.2')
   assert.deepEqual(pkg.publishConfig,{access:'public',registry:'https://registry.npmjs.org/'})
   return 'release'
 }
-module.exports={distribution}
+// A same-account install can read owner-only files. A separate Homebridge
+// service account may be unable to load the bundled dependencies.
+function checkReleaseFiles(files) {
+  for (const {path,mode} of files) {
+    assert.ok(Number.isInteger(mode) && (mode & 0o444)===0o444,
+      path+' needs read access for the Homebridge account. Rebuild in a clean staging directory with umask 022.')
+  }
+}
+module.exports={distribution,checkReleaseFiles}

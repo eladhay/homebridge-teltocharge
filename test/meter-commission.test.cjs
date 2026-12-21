@@ -129,6 +129,155 @@ test('Matter options are independent from the protected HAP child configuration'
 
 const {createMonitor}=require(join(root,'lib/monitor'))
 const names='Energy.Active.Import.Register,Current.Import,Current.Offered,Temperature,Voltage,Power.Active.Import'
+
+test('Only a bounded confirmed end survives IPC while the connector is unknown',t=>{
+  const {report,state,payload,request}=fixture(t)
+  const now=Date.now()
+  const end={connector:'Unknown',connectorAt:null,session:false,pending:false,uncertain:false,
+    canStop:false,canStart:false,stopDisplay:true,stopDisplayUntil:now+60000}
+  report(end)
+  assert.equal(state().live.stopDisplay,true)
+  assert.equal(state().live.stopDisplayUntil,end.stopDisplayUntil)
+  assert.equal(state().live.meter,null)
+  assert.throws(()=>request(payload()))
+  for(const patch of [{pending:true},{session:true},{uncertain:true},{canStop:true},{canStart:true},
+    {error:'disconnected'},{identified:false},{listening:false},{authenticated:false},
+    {connector:'Finishing'},{connectorAt:now},{unconfirmed:'stop'},{meterBacked:true},{meter:{at:now,powerW:0}},
+    {stopDisplay:'PRIVATE'},{stopDisplayUntil:now},{stopDisplayUntil:now+100000},{stopDisplayUntil:undefined}]){
+    report({...end,...patch})
+    const current=state().live
+    assert.equal(current.stopDisplay,undefined)
+    assert.equal(current.stopDisplayUntil,undefined)
+  }
+})
+
+test('A confirmed Off is display-only while waiting for status and cannot consume meter settings',()=>{
+  const state={status:'Unknown',on:false,inUse:false,stopDisplay:true,pending:null,uncertain:false}
+  const station={verified:true,resumed:true,read:()=>state}
+  for(const saved of [null,{list:names,interval:'15',stage:'enabled'}]){
+    let claims=0
+    const sent=[]
+    const meterStore={beginMeter(){},loadMeterRecord:()=>saved,takeMeterRequest(){claims++}}
+    const monitor=createMonitor({manual:true,meterStore,bindingCurrent:()=>true},station,f=>sent.push(f))
+    monitor.boot()
+    monitor.tick(false,true)
+    assert.equal(claims,0)
+    assert.equal(monitor.read().meter,null)
+    assert.deepEqual(sent,[])
+  }
+})
+
+function pausedConnector(){
+  const f=require('./paused-lab.cjs').fixture(undefined,{stoppedOnly:true})
+  const sent=[]
+  const store={beginMeter(){},loadMeterRecord:()=>({list:'Energy.Active.Import.Register',interval:'3600',stage:'enabled'}),
+    takeMeterRequest(){assert.fail('unexpected meter action')}}
+  const monitor=createMonitor({manual:true,meterStore:store,bindingCurrent:f.s.bindingCurrent},f.s,row=>sent.push(row))
+  monitor.boot()
+  monitor.tick(false)
+  assert.deepEqual(sent.map(row=>row[2]),['GetConfiguration'])
+  monitor.receive([3,sent[0][1],{configurationKey:[
+    {key:'MeterValueSampleInterval',readonly:false,value:'15'},
+    {key:'MeterValuesSampledData',readonly:false,value:names}
+  ]}])
+  f.tick(14000)
+  const frame=[2,'connector','MeterValues',{connectorId:1,transactionId:302,meterValue:[{
+    timestamp:f.s.iso(),sampledValue:[
+      {measurand:'Energy.Active.Import.Register',value:'120'},
+      {measurand:'Power.Active.Import',value:'0',unit:'W'},
+      {measurand:'Current.Import',phase:'L1',value:'0.1',unit:'A'},
+      {measurand:'Current.Offered',value:'16',unit:'A'},
+      {measurand:'Voltage',phase:'L1-N',value:'231',unit:'V'},
+      {measurand:'Temperature',value:'23',unit:'Celsius'}
+    ]}]}]
+  const reply=f.s.receive(frame)
+  assert.equal(f.s.pauseEvidence.flat,true)
+  return {...f,monitor,frame,reply,sent,store}
+}
+
+test('A qualified flat pause has its own short-lived reading and never grants a transaction',()=>{
+  for(const clock of ['now','clock']){
+    const {s,monitor,frame,reply,actions,sent}=pausedConnector()
+    const before=s.read()
+    monitor.receive(frame,reply)
+    const {meter,connectorMeter:sample}=monitor.read()
+    assert.equal(meter,null)
+    assert.equal(sample.powerW,0)
+    assert.equal(sample.at,s.pauseEvidence.t)
+    assert.equal(sample.energyWh,120)
+    assert.equal(sample.temperatureC,23)
+    assert.equal(sample.phases.L1.currentA,0.1)
+    assert.equal(sample.phases['L1-N'].voltageV,231)
+    assert.doesNotMatch(JSON.stringify(sample),/transaction|ref|stream|connectorId/)
+    assert.deepEqual(s.read(),before)
+    assert.equal(s.transaction,null)
+    assert.equal(s.read().canStop,false)
+    const stamp=s[clock]()
+    s[clock]=()=>stamp+29999
+    assert.equal(monitor.read().connectorMeter.powerW,0)
+    s[clock]=()=>stamp+30000
+    assert.equal(monitor.read().connectorMeter,undefined)
+    s[clock]=()=>stamp
+    assert.equal(monitor.read().connectorMeter,undefined)
+    assert.deepEqual(actions(),[])
+    assert.equal(sent.length,1)
+  }
+})
+
+test('A connector reading belongs to one exact stream and never survives conflicts or loss of consent',()=>{
+  for(const change of [
+    f=>{f.s.pauseEvidence={...f.s.pauseEvidence,stream:{}}},
+    f=>{f.s.pauseEvidence.flat=false},f=>{f.s.history.ended.push(302)},
+    f=>{f.s.transportUncertain=true},f=>f.revoke(),f=>f.status('Charging'),
+    f=>{f.store.loadMeterRecord=()=>null},f=>{f.s.verified=false},f=>f.monitor.boot()
+  ]){
+    const f=pausedConnector()
+    f.monitor.receive(f.frame,f.reply)
+    assert.equal(f.monitor.read().connectorMeter.powerW,0)
+    change(f)
+    assert.equal(f.monitor.read().connectorMeter,undefined)
+    assert.equal(f.monitor.read().meter,null)
+  }
+  for(const change of [
+    f=>{f.frame[3].transactionId=301},f=>{f.reply[0]=4},
+    f=>{f.frame[3].meterValue[0].timestamp=new Date(f.s.now()-1000).toISOString()},
+    f=>{f.frame[3].meterValue[0].sampledValue[0].value='121'},
+    f=>{f.frame[3].meterValue[0].sampledValue[1].value='10'},
+    f=>{f.frame[3].meterValue[0].sampledValue.push({measurand:'Temperature',value:'24',unit:'Celsius'})}
+  ]){
+    const f=pausedConnector()
+    change(f)
+    f.monitor.receive(f.frame,f.reply)
+    assert.equal(f.monitor.read().connectorMeter,undefined)
+    assert.equal(f.monitor.read().meter,null)
+  }
+})
+
+test('Connector IPC publishes numeric readings alone under fresh authenticated paused conditions',t=>{
+  const {state,report,payload,request,dir}=fixture(t)
+  const now=Date.now(),sample={at:now,powerW:0,energyWh:120,transactionId:'PRIVATE',
+    phases:{L1:{voltageV:231,id:'PRIVATE'},unknown:{currentA:1}}}
+  const paused={connector:'SuspendedEVSE',session:false,pending:false,uncertain:true,sessionMismatch:true,
+    displayStopped:true,canStart:false,canStop:false,monitoring:true,reporting:{state:'enabled',busy:false},
+    connectorMeter:sample}
+  report(paused)
+  const current=state().live
+  assert.equal(current.meter,null)
+  assert.equal(current.connectorMeter.phases.L1.voltageV,231)
+  assert.doesNotMatch(JSON.stringify(current.connectorMeter),/PRIVATE|transactionId|unknown/)
+  assert.doesNotMatch(fs.readFileSync(join(dir,'live.json'),'utf8'),/PRIVATE|transactionId/)
+  assert.throws(()=>request(payload()))
+  for(const patch of [{connector:'Charging'},{connectorAt:now-120000},{canStop:true},{canStart:true},
+    {uncertain:false},{pending:true},{sessionMismatch:false},{displayStopped:false},{session:true},
+    {error:'identity'},{listening:false},{authenticated:false},{identified:false},{monitoring:false},
+    {reporting:{state:'unverified'}},{reporting:{state:'enabled',busy:true}},
+    ...[{at:now-30000},{at:now+60000},{powerW:100},{energyWh:null},{phases:{L1:{powerW:1}}}]
+      .map(change=>({connectorMeter:{...sample,...change}}))]){
+    report({...paused,...patch})
+    assert.equal(state().live.connectorMeter,undefined)
+  }
+})
+
 function controller({saved,request,session}){
   const outgoing=[]
   let current=true,status=session?'Charging':'Available'
@@ -315,4 +464,50 @@ test('Meter retry notices require an allowlisted read outcome and a timeout',t=>
     report({reporting:{state:'enabled',retry}})
     assert.equal(state().live.reporting.retry,undefined)
   }
+})
+
+test('A corroborated station pause allows a read-only reporting check and no restore or unowned measurements',t=>{
+  const f=timedMonitor(t)
+  f.station.transaction=null
+  const state={uncertain:true,sessionMismatch:true,displayStopped:false,status:'SuspendedEVSE',inUse:false}
+  f.station.read=()=>state
+  f.monitor.boot()
+  f.outgoing.length=0
+  f.restore()
+  f.tick(1)
+  assert.deepEqual(f.outgoing,[])
+  state.displayStopped=true
+  f.tick(1,true)
+  assert.deepEqual(f.outgoing,[])
+  f.tick(1)
+  assert.equal(f.outgoing.length,1)
+  f.tick(12001)
+  f.tick(5000)
+  assert.deepEqual(f.outgoing.map(x=>x[2]),['GetConfiguration','GetConfiguration'])
+  f.reply(1)
+  f.zero()
+  f.tick(1000)
+  assert.equal(f.monitor.read().reporting.state,'enabled')
+  assert.equal(f.monitor.read().meter,null)
+  assert.deepEqual(f.saves,[])
+  assert.equal(f.outgoing.length,2)
+  state.uncertain=false
+  state.sessionMismatch=state.displayStopped=false
+  state.status='Finishing'
+  f.tick(1)
+  assert.equal(f.saves.length,1)
+  assert.equal(f.saves[0].restoring,true)
+})
+
+test('A pending monitoring change cannot advance on an unowned paused session',t=>{
+  const f=timedMonitor(t)
+  f.reply()
+  f.restore()
+  f.tick(50)
+  f.station.transaction=null
+  f.station.read=()=>({uncertain:true,sessionMismatch:true,displayStopped:true,status:'SuspendedEVSE',inUse:false})
+  f.reply(1)
+  f.tick(1)
+  assert.deepEqual(f.outgoing.map(x=>x[2]),['GetConfiguration','GetConfiguration'])
+  assert.equal(f.saves.length,1)
 })

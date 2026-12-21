@@ -1,5 +1,18 @@
 # Changes
 
+## 0.2.2
+
+### Reconnect and recover control
+
+- Recognize a previously registered TeltoCharge on an authenticated reconnect even when it omits a new startup message. In Default ID mode the station may ask for authorization before it reports connector status.
+- Recover the open session from matching reports on the same cable. Match a delayed end to its transaction. Recheck the stored ID and charger identity before sending Stop. The bridge never replays a Home command on reconnect.
+- Confirm Home Off when both the matching Remote end and the command acceptance arrive, in either order. While waiting up to 90 seconds for connector status, clear old readings and keep Start unavailable. Conflicting evidence cancels this display.
+- See the last connection events, missing evidence and measured power separately in **Plugin Config → Checks**. A session can be On while the car draws 0 W.
+
+### Upgrading
+
+Back up Homebridge, keep the same child bridge and pairing, and follow the [upgrade instructions](docs/INSTALL.md#upgrade-a-previously-registered-charger). A wallbox that supplies neither current status nor sufficient matching transaction reports can leave Home unavailable. Check the car before retrying and use its controls to stop if needed. [Review the tests and limits](README.md#what-has-been-tested).
+
 ## 0.2.1
 
 ### Charging and recovery

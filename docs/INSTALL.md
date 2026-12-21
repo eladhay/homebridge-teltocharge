@@ -8,7 +8,7 @@ Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the n
 
 ## Install on Homebridge
 
-**Upgrading from 0.2.0?** Back up first. Update the existing TeltoCharge child in place. Keep your HomeKit or Matter pairing, certificates, charger settings and reporting preferences. If you use only Matter, leave HAP disabled on that child. Check the original outlet and **Checks** after the restart. [Live monitoring and Matter](MONITORING.md) remain optional.
+**Upgrading from 0.2.0 or 0.2.1?** Back up first. Update the existing TeltoCharge child in place. Keep your HomeKit or Matter pairing, certificates, charger settings and reporting preferences. If you use only Matter, leave HAP disabled on that child. Check the original outlet and **Checks** after the restart. [Live monitoring and Matter](MONITORING.md) remain optional.
 
 ### Prepare a backup
 
@@ -29,7 +29,7 @@ The wizard checks file ownership and Unix permissions as soon as you open it. Us
 If the UI manages your plugins, skip this section. For a manually managed server, check that `npm root -g` under the service installation points to the directory Homebridge actually searches. Use the account authorized to manage that installation. Install one copy only.
 
 ```sh
-npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.2.1
+npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.2.2
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -52,7 +52,7 @@ For a custom plugin directory, use its normal package manager. Continue with Plu
 
 **Existing charger profile.** Upgrade only when idle and unplugged with a verified backup. Keep the platform, serial and child bridge identity unchanged. Restart the child when the new version is installed. Existing profiles use their current key, certificate and password hash. The editor opens Checks and never silently reissues credentials. If you have an external issuer or use a DNS name, retain the original trusted URL and root. Automatic replacement is limited to wizard-created profiles.
 
-**Sessions from an older build.** Early builds such as preview.8 did not save a transaction record. After an upgrade, a fresh Charging report can turn the tile On while Stop is unavailable. The plugin refuses to guess the transaction ID. Check power in the car and use the vehicle controls to stop if necessary.
+**Sessions from an older build.** Early builds such as 0.1.0-preview.8 did not save a transaction record. After an upgrade, a fresh Charging report can turn the tile On while Stop is unavailable. The plugin refuses to guess the transaction ID. Check power in the car and use the vehicle controls to stop if necessary.
 
 ## Add monitoring or Matter to an existing outlet
 
@@ -78,6 +78,8 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 
 ## Diagnose a connection
 
+Open **Checks → Connection history** for a read-only view of connection attempts since this listener started. The eight latest events show local times. TCP and TLS counts can include other clients. An authenticated connection shows a successful OCPP login. A charging authorization is a separate decision. A Boot message may be absent when an enrolled wallbox reconnects. Check the connector, session and meter separately. Message counts include repeats. A new listener clears the counters.
+
 **Checks** polls a sanitized local report every five seconds. A report older than 15 seconds is discarded. The charger must also provide fresh connector information. A WebSocket ping, accepted command or heartbeat cannot refresh an old connector reading.
 
 | Observation | What to check |
@@ -102,7 +104,7 @@ If a tab goes stale or a save cannot be confirmed, close it and reopen Plugin Co
 
 **Keep the bridge online for normal use.** On preview.25, an existing session recovered after a short child restart and a deliberate Home Stop worked. Continuous power during the restart was unverified. A new plug-in while offline prompted for authorization. The driver saw charging after the bridge returned, with no confirmed Home session to stop.
 
-While the bridge is online, open **Checks → Offline authorization settings**. The plugin asks for the five keys below once per identified OCPP boot. This read is separate from the check for `PlugAndChargeNoAuth`. The [Teltonika OCPP guide](https://wiki.teltonika-energy.com/view/OCPP_1.6_JSON_guide) lists the keys. Factory defaults may differ from your station.
+While the bridge is online, open **Checks → Offline authorization settings**. The plugin asks for the five keys below once per identified connection. This read is separate from the check for `PlugAndChargeNoAuth`. The [Teltonika OCPP guide](https://wiki.teltonika-energy.com/view/OCPP_1.6_JSON_guide) lists the keys. Factory defaults may differ from your station.
 
 | Setting | Question it helps answer |
 | --- | --- |
@@ -134,17 +136,66 @@ Start with **Plugin Config → Checks** for the current connection and session. 
 
 ## Recover a session
 
-If the app alternates between **Connected** and **Server unreachable**, check the child log. A connection can pass authentication before the bridge verifies the charger model and serial. A rejected **Identity probe** in the debug log means the station declined a request to identify itself. It does not establish a password failure. If the normal log reports an identity timeout, the bridge closed that connection. Wait for **TeltoCharge identified** and a fresh connector status. Check the vehicle directly if Home still shows an earlier value.
+A station can authenticate before the bridge knows its model and serial. Check **Charger identity** and **Connector 1** separately. **Verified** means a matching charger startup was received on this connection. **Recognized** means the same registered station returned with matching credentials. Both need fresh status and applicable access checks before control. A missing reading can leave Home showing an old value. Use the vehicle for actual power and Stop.
 
-**Authorize before identification** means the station asked for permission to charge before sending its identity. The bridge immediately asks for a **BootNotification** if it has not already done so. It declines each early request. When the identification attempt ends, the debug log summarizes how many calls arrived and how many reused a recently seen call ID. Retries can come from the same charger. The counts do not tell you how many cards or Home taps were involved.
+**Registration on reconnect.** A charger that stayed powered may reconnect without sending another `BootNotification`. The plugin waits for a first registration and never prompts for a repeat. A station with no usable registration stays connected while it answers WebSocket pings. The bridge refuses unregistered charging requests, including `Authorize`, and never replays them. The debug log counts early calls without recording credentials.
 
-The bridge also declines transaction and meter reports that arrive before identification. Early transaction or meter traffic or a rejected first probe can lead to a second request at 20 seconds. After two rejections, the bridge can ask once more at 47 seconds if it saw a connector meter report or no early meter or transaction messages. Repeated authorization requests do not extend the wait. Only acceptance of the last probe extends the wait from 60 to 90 seconds. The bridge sends no further probes during that extra time.
+The private registration survives child restarts and an approved move from inspection to manual control. New credentials, a different station or endpoint, a rejected identity or an unreadable record require a fresh check. Registration has no 48-hour timeout. The age limit on session recovery still applies. Keep the existing pairing.
 
-A probe acknowledgment alone cannot enable Home control. The bridge never retries a charging command automatically. If power starts unexpectedly or Home cannot stop it, use the vehicle controls.
+### Upgrade a previously registered charger
+
+If **Charger identity** is waiting after upgrading from an older build, the station may already consider itself registered. Check the child log before changing settings. A regular startup from the charger can establish registration. Repeated child restarts cannot request one. Follow the manufacturer’s startup instructions only when safe and idle.
+
+An administrator can also migrate a trusted earlier verification once. This optional local procedure is for an existing manual installation missing `station.json`. It requires a separate private backup taken less than 48 hours ago with a verified, authenticated and idle **Available** reading. Confirm that the old plugin verified the model and serial on an accepted startup before setting identified. Verify backup integrity and confirm there has been no later identity mismatch. If any of those facts is unknown, skip migration.
+
+1. Make a fresh rollback backup. Use the Homebridge service account. The two arguments below are absolute paths to the current storage directory and the protected backup directory that each contain a `teltocharge` subdirectory. Keep the backup private and use the actual plugin installation directory.
+2. Run the first command for a read-only comparison. The saved connection file and active credentials must match exactly. The utility refuses missing evidence, a current revocation or an existing registration.
+3. Only after a successful check, stop just this child and verify it has stopped. If you choose to migrate, run the second command once. Restart the same child and check **Recognized**, fresh connector status and authorization mode. Charging can resume when the child comes online.
+
+```sh
+node lib/import-registration.js --check /path/to/current-storage /path/to/private-backup
+node lib/import-registration.js --import /path/to/current-storage /path/to/private-backup
+```
+
+The import stores the earlier observation time and its origin. It never copies old connector state, transactions, readings, permissions or pairing material. If the comparison fails, leave the records intact. Do not create a registration by hand.
+
+**One cable, one session.** The station reports the start. Homebridge assigns an OCPP transaction ID in its reply. A pause, a meter reading or a network reconnect does not create a new ID. Stopping and starting again on the same cable normally does. The car can be full at 0 W with the transaction still open.
+
+**Stop before identification.** The connection can already be authenticated while the plugin is waiting for the charger model and serial. The warning reports whether the incoming reference matches a saved ID, without printing either ID. A match at this stage is diagnostic only. If the station retries the end after identification, the bridge can use that event to close the matching record. A fresh Preparing or Finishing report can arrive ahead of it. The plugin retains the old ID for matching an end for up to two minutes. A second authenticated reconnect can continue the same window. The old reading never grants control. It cannot send Stop using that record. It waits for another dated status before allowing control.
+
+**When the end does not return.** With an intact, recent saved session, the plugin can retire its stale record after two independent, dated **Preparing** reports or two **Finishing** reports. They must be at least 15 seconds apart on the same verified connection, within the original two-minute window. Another newer status must arrive before Home can issue a separate Start. A conflicting transaction, fault or storage change blocks this path. Zero power, a heartbeat or a timer alone can never retire the session. No charging command is sent during these checks.
+
+### Connected without a connector report
+
+If **Checks** shows **Connected**, **Recognized** and **Unknown** together, the network connection and charger identity are established. The connector has no current status. Apple Home may show **No Response** or keep showing **On** while the bridge verifies a session. If **Checks** says [**Session confirmed by meter reports**](MONITORING.md#when-the-wallbox-resumes-a-session), the bridge has recovered the session even though the connector status is still unknown. Look for **Stop available** before relying on Home to end the session. Check the vehicle for power and use its controls to stop if necessary. Keep the existing pairing and connection settings.
+
+<img src="images/setup-reconnect.png" width="360" alt="Plugin Config shows a recognized charger, missing connector status and unavailable Home controls">
+
+*Plugin Config with sample data after a reconnect.*
+
+**Recognized with no current connector status.** The bridge first requests connector 1. If no usable report arrives within 12 seconds, a quiet connection can get one follow-up request for the station and all connectors. This is the standard [OCPP 1.6 edition 2, Trigger Message, section 5.17](https://openchargealliance.org/my-oca/ocpp/). A report for the station alone cannot operate the outlet. The plugin normally returns to its regular refresh interval. The exception is described under **Three status refusals**. If a dated report precedes the connection or is ahead of the bridge, the bridge can request one OCPP heartbeat to offer the current time. It still needs a fresh status.
+
+**Both status requests rejected.** If the wallbox explicitly rejects both requests and has sent no status since reconnecting, the bridge can try one more read. At least 12 seconds after sending the second request, it asks for connector 1 on a quiet connection using `ExtendedTriggerMessage`. [Teltonika lists the extension](https://wiki.teltonika-energy.com/view/OCPP_1.6_JSON_guide#OCPP_IMPLEMENTATION). The [OCPP 1.6 Security Whitepaper, edition 4](https://openchargealliance.org/ocpp-info-whitepapers/ocpp-1-6-security-whitepaper-4th-edition/) describes the request in sections 5.5 and 5.6. Support can vary by firmware.
+
+This read never starts or stops charging. The bridge uses the extension for subsequent status checks on that connection only after acceptance and a fresh connector 1 report. A new connection always starts with the regular request. If the wallbox declines all three, Home can remain unavailable until a genuine report arrives. Check charging in the vehicle app and use it to stop if needed. Keep the existing pairing.
+
+If the first message on a recognized reconnect is a queued end matching a saved session, the bridge can still run the alternate status checks while waiting for a fresh connector report.
+
+**Three status refusals.** If the bridge still has a session to verify and the charger has sent no status or current transaction reference, it can ask once for connector 1 meter data. This is a read and leaves the sampling settings unchanged. The log distinguishes the reply from the first connector 1 meter report seen in the next 12 seconds. A matching reference alone cannot authorize Stop. A missing reference, zero watts or an unanswered request cannot prove the session ended. A fresh report and the usual session checks still apply. If a valid matching sample precedes the first dated Preparing or Finishing report on a recognized reconnect, it sets the earliest time for a delayed end. The bridge still requires the matching end or the independent idle checks described above, then a newer status before a separate Start.
+
+After three refusals with no connector status, the bridge pauses routine status requests for at least 90 seconds. The wait starts with the meter request if one is needed. The bridge still answers incoming messages and can check a pending Stop sooner. If regular meter reports confirm an open session first, the bridge can defer the status check for as long as that evidence remains valid. Otherwise, it can request status once the connection is ready. If that report is still missing, the bridge can read the saved reporting settings once for comparison. It never changes settings during this check. Neither a heartbeat nor a settings match can establish whether a car is connected or drawing power.
+
+Check the child log for the request outcome and the report reason. An accepted request means the wallbox agreed to send a report. It does not establish a session. A missing, undated, duplicate, old or future report may leave the tile unavailable. Check the host and charger clocks and the vehicle itself. Never repeat a toggle just because Home hasn't updated. The bridge logs only fixed categories and limits repeated messages.
+
+**Storage failure during revocation.** If the log warns that an old registration may survive restart, check and repair private storage and verify the registration with the administrator before restarting. Do not import past registration evidence after an identity mismatch.
+
+**Recovery limits.** The station may never send the identity or retry the end. The outlet can stay unavailable in that case. A contradictory message, failed storage check, changed binding or expired deadline can also prevent recovery. Check the vehicle directly before further requests. Avoid repeating a command while its result is uncertain.
+
+The bridge never retries a charging command automatically. If power starts unexpectedly or Home cannot stop it, use the vehicle controls.
 
 For a later disconnect, look for **OCPP connection closed** in the child log. **Transport closed** means the connection ended without a normal close frame. **Heartbeat timeout** means the bridge did not receive a timely WebSocket pong. Neither message identifies the cause of the interruption.
 
-After 15 seconds without a pong, an identified charger gets one more 15-second window. The normal log reports a delayed heartbeat. The debug log includes **WebSocket heartbeat delayed** with timing details. The bridge pauses new Home commands and settings changes. An unidentified station gets no extension. **Recovered** means the connection answered in time. **Expired** means the bridge closed it. The bridge never repeats a charging command because of a heartbeat delay. A pong cannot verify that the car is charging or that a command succeeded.
+After 15 seconds without a pong, an identified charger gets one more 15-second window. The normal log reports a delayed heartbeat. The debug log includes **WebSocket heartbeat delayed** with timing details. The bridge pauses new charging authorizations, Home commands and settings changes. An unidentified station gets no extension. **Recovered** means the connection answered in time. **Expired** means the bridge closed it. The bridge never repeats a charging command because of a heartbeat delay. A pong cannot verify that the car is charging or that a command succeeded.
 
 The plugin remembers up to 128 refused start samples in memory on the current listener, using connector, timestamp and initial meter reading. This helps it distinguish retries across socket reconnects. Restarting the child clears that temporary history. An exact match to a previously issued, validated receipt can recover the original transaction number. The number alone never enables Stop.
 
@@ -152,17 +203,21 @@ If Home reports an unsuccessful Start, check the car before tapping again. The b
 
 Older builds lack this history. Before changing versions, resolve pending Home commands, end any session and unplug the car. A newer session record can prevent an older build from starting. [Restoring an older snapshot](#restore-a-trusted-version) loses any newer request history.
 
-After a disconnect the plugin discards live authority. The local recovery record is only a candidate. It must contain a transaction issued by this plugin for this station less than 48 hours ago. After authenticated identification, the plugin requires a timestamped active connector status and a current matching meter sample, both from the new connection and less than 30 seconds old. An old meter reading, unknown identifier or fresh charging status alone cannot grant Stop. Conflicts block further starts. In Default ID mode a verified pause after a confirmed Stop can qualify for [a fresh Home request on the same cable](MONITORING.md#starting-again-without-unplugging). A different ID from a saved refusal keeps control blocked.
+After a disconnect, the plugin checks the returning station and its live reports. A saved transaction less than 48 hours old is a candidate. A current, dated active connector report and a matching meter sample on this connection can establish that it is still open. A stored ID or heartbeat alone cannot enable Stop. In Default ID mode, the bridge can also verify the wallbox’s [recurring transaction reports](MONITORING.md#when-the-wallbox-resumes-a-session), even when the station skips startup messages. It preserves the earliest verified evidence separately from an actual Start receipt. Inconsistent references and previously ended transactions cannot become new Stop targets.
+
+After a paired Stop, **Home Stop confirmed** can appear before the next usable connector report. The previous measurements clear. Check **Start available** separately before requesting [a fresh session on the same cable](MONITORING.md#starting-again-without-unplugging).
 
 In **Checks**, **Session recovered** means the bridge matched the transaction. You can still see **Stop unavailable** if the station previously reported Stop as unsupported for that session. Use the car's controls if Stop is unavailable or the session is uncertain. Even when **Stop available** appears, a new request from a paired HomeKit or Matter controller is required to send Stop. Confirm the result in the car.
 
-Home may retain a stale tile. A Home write waits up to 6.5 seconds. A normal accepted Start may still produce a matching transaction within 30 seconds on that connection. Recovery on a paused cable uses only the original 6.5 seconds, including any close and Start. No automatic command retry is issued.
+Home may retain a stale tile. A Home write waits up to 6.5 seconds. A normal accepted Start may still produce a matching transaction within 30 seconds on that connection. Recovery on a paused cable shares the same 6.5 seconds, including any close and Start. In one Preparing case, an already accepted and authorized transaction can still be recorded within 10 seconds of the original request. Home may already have shown a timeout. Check the vehicle before acting. No automatic command retry is issued.
 
 The bridge may repeat its read-only status and meter queries twice within the recovery window. A matching transaction retry can receive the original reply after a lost response. Repeating a reply cannot establish authority to stop the session. Conflicting status, including a late Finishing report, requires new evidence.
 
 With card-free access already enabled and Default ID verified, the bridge checks the mode in the background while the connector reports **Available**. It starts checking after 18 seconds to leave time for a reply before the previous 30-second check expires. This is a read-only request. If a wallbox asks for authorization before **Preparing**, the bridge still requires a matching identity, permission and a dated idle report no more than 15 seconds old. A late check cannot extend that deadline. Authorization alone never opens a session.
 
-A confirmed Stop suppresses a new unsolicited session on the same cable, even across a restart. A fresh **Available** followed by a later **Preparing** can establish a new plug-in. When their timestamps match, the bridge can hold the request for up to 12 seconds while it asks for a newer Preparing report. An identical timestamp or an acknowledgement alone cannot release that request.
+**Home Off ends only the current session.** After a confirmed Stop, a verified Default ID wallbox can ask for authorization again on the same cable and may resume charging immediately. The bridge never sends a Start on its own. A fresh authorization and matching Start on this connection require verified mode 2 with manual and card-free permissions. Authorization can arrive before the connector report. A previously recognized station can send a matching Start within 30 seconds of authorization, even before its first connector status. The bridge saves the new session before replying. Home control waits for current connector evidence. If status is missing, the bridge can recover the single enrolled wallbox’s open session from four advancing periodic meter readings over at least 30 seconds. In that case the editor still reports the missing connector status and the evidence expires after 45 seconds. An old session ID cannot stop the new session. A missing, stale or conflicting report still limits control. The bridge cannot read or change a timer in the vehicle.
+
+A physical insertion is a separate path. A fresh **Available** followed by a later **Preparing** can establish a new plug-in. When their timestamps match, the bridge can hold the request for up to 12 seconds while it asks for a newer Preparing report. An identical timestamp or an acknowledgement alone cannot release that request.
 
 On preview.25, an online plug-in after Stop went from **Available** to **SuspendedEV** without **Preparing** and was declined. The next plug-in reported Preparing and succeeded.
 
@@ -190,6 +245,8 @@ The wizard never opens the cable to all users by default. Outside of card-free m
 The wizard creates a dedicated public root and a 365-day server certificate with the chosen IP in its subject alternative name. It generates a 20-byte random password. The station receives its 40-character hex representation. The bridge compares the SHA-256 digest of the **decoded bytes**. Never store the original password in ordinary plugin settings.
 
 - The Homebridge account owns the storage root. It must not be writable by group or other users. Its `teltocharge` directory uses `0700` and regular private files use `0600`. Avoid symlinks and shared files.
+- `meter-time.json` stores one timestamp and a digest tied to the issued transaction. It only rules out an older end, including after a restart. It cannot establish a session or authorize a request.
+- `station.json` stores the accepted registration or a revocation, bound to the endpoint and credentials. A backup must stay private.
 - `connection.json` binds the station, digest, network, mode and permissions. New profiles also contain a random private outlet identifier. Older wizard profiles use their first serial for the outlet, so a typo correction may retain that earlier value privately as the outlet identifier. Station checks always use the current serial. Certificate sets use `key.pem`, `cert.pem`, `root.pem` or numbered variants after replacement. Session state, diagnostics and one-use consent records live in the same private directory.
 - If the network address must change permanently, plan a new certificate and matching profile with the host administrator. Changing the address in ordinary Homebridge settings alone will not move the listener. Preserve the old private directory and original settings until the replacement works.
 

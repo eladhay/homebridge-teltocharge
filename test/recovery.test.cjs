@@ -715,3 +715,684 @@ test('An unconfirmed Start retains no ability to issue a new command. A rejectio
     assert.equal(f.sent.length,1)
   }
 })
+
+// The charger can send its present status before queued transaction messages.
+// A verified, historical Stop can settle the record, never operate the outlet.
+for(const first of ['Preparing','Finishing'])for(const timedOut of [false,true]){
+  test('Queue settlement after '+first+' with interrupted Stop '+timedOut,async t=>{
+    const f=fixture(t),s=f.station
+    f.open()
+    if(timedOut){
+      const sent=assert.rejects(s.write(false),/unknown/)
+      f.tick(7000)
+      await sent
+    }
+    const end=f.stamp()
+    f.tick(20000)
+    s.detach()
+    s.attach(msg=>f.sent.push(msg))
+    const report={transactionId:401,timestamp:end,meterStop:22,reason:'Remote'}
+    assert.equal(s.receive([2,'early','StopTransaction',report])[2],'SecurityError')
+    assert.equal(f.store().load().issued.id,401)
+    f.tick()
+    const boot=s.receive([2,'boot','BootNotification',{chargePointVendor:'Teltonika',
+      chargePointModel:'EVC121',chargePointSerialNumber:'LAB-123'}])
+    assert.equal(boot[2].status,'Accepted')
+    f.tick()
+    f.status(first)
+    const row=f.stamp()
+    assert.equal(f.store().load().hold,true)
+    assert.equal(s.read().canStop,false)
+    assert.equal(s.read().canStart,false)
+    assert.equal(f.auth(),'Invalid')
+    f.tick()
+    assert.deepEqual(s.receive([2,'retry','StopTransaction',report]),[3,'retry',{}])
+    assert.equal(f.store().load().hold,false)
+    assert.equal(f.store().load().stoppedAt,Date.parse(end))
+    assert.deepEqual(f.store().readHistory().ended,[401])
+    assert.equal(s.read().unconfirmed,undefined)
+    assert.equal(s.read().canStop,false)
+    assert.equal(s.read().canStart,false)
+    f.status(first,{timestamp:row})
+    assert.equal(s.read().canStart,false)
+    f.status(first,{timestamp:undefined})
+    assert.equal(s.read().canStart,false)
+    f.tick()
+    f.status(first)
+    assert.equal(s.read().canStart,true)
+    assert.equal(f.auth(),'Invalid')
+    assert.deepEqual(f.sent.map(frame=>frame[2]),timedOut?['RemoteStopTransaction']:[])
+  })
+}
+for(const cause of ['wrong id','before issue','after first report','detach','meter','fault','lost binding',
+  'data conflict','late','untimed','active','invalid','history failure','save failure','other start']){
+  test('A queued Stop cannot remove the conflict hold after '+cause,t=>{
+    const f=fixture(t),s=f.station
+    f.open()
+    const end=f.stamp()
+    f.tick(20000)
+    f.boot()
+    f.tick()
+    f.status('Preparing',cause==='untimed'?{timestamp:undefined}:{})
+    assert.equal(f.store().load().hold,true)
+    f.tick()
+    const report={transactionId:401,timestamp:end,meterStop:23}
+    if(cause==='wrong id')report.transactionId=402
+    if(cause==='before issue')report.timestamp=f.stamp(-30000)
+    if(cause==='after first report')report.timestamp=f.stamp()
+    if(cause==='detach')f.boot()
+    if(cause==='meter')f.meter(876)
+    if(cause==='fault')f.status('Faulted')
+    if(cause==='lost binding')s.bindingCurrent=()=>false
+    if(cause==='data conflict')f.store().saveHistory({stop:Date.parse(end),refused:null,ended:[402]})
+    if(cause==='late')f.tick(120000)
+    if(cause==='active')f.status('Charging')
+    if(cause==='invalid')report.meterStop='23'
+    if(cause==='history failure')s.recovery.saveHistory=()=>{throw Error('simulated')}
+    if(cause==='save failure')s.recovery.save=()=>{throw Error('simulated')}
+    if(cause==='other start')f.start()
+    s.receive([2,'retry','StopTransaction',report])
+    f.tick()
+    f.status('Preparing')
+    assert.equal(f.store().load().hold,true)
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.read().canStop,false)
+    assert.deepEqual(f.sent,[])
+  })
+}
+for(const revocation of ['start','stop']){
+  test('Paired '+revocation+' permission rechecked after storage before sending',async t=>{
+    const f=fixture(t),s=f.station
+    f.open()
+    if(revocation==='start'){
+      f.stop()
+      f.tick()
+      f.status('Finishing')
+    }
+    let valid=true
+    const save=s.recovery.save
+    s.recovery.save=x=>{save(x);valid=false}
+    const reply=s.write(revocation==='start',()=>valid).catch(e=>e)
+    f.tick(8000)
+    await reply
+    assert.equal(valid,false)
+    assert.deepEqual(f.sent,[])
+  })
+}
+
+test('Exact retry after 40 seconds keeps the issued ID across restart without renewing a grant',t=>{
+  const f=fixture(t)
+  const payload={connectorId:1,idTag:'SAMPLE-TAG',meterStart:12,timestamp:f.stamp()}
+  f.open()
+  f.tick(39000);f.restart()
+  const snapshot=fs.readFileSync(f.path,'utf8')
+  assert.deepEqual(f.station.receive([2,'late','StartTransaction',payload]),
+    [3,'late',{transactionId:401,idTagInfo:{status:'Invalid'}}])
+  const other=f.station.receive([2,'other','StartTransaction',{...payload,meterStart:13}])
+  assert.notEqual(other[2].transactionId,401)
+  assert.equal(other[2].idTagInfo.status,'Invalid')
+  assert.equal(f.station.read().canStop,false)
+  assert.equal(fs.readFileSync(f.path,'utf8'),snapshot)
+  assert.deepEqual(f.sent,[])
+})
+
+test('One cable retains the current issued session when the previous end repeats',t=>{
+  const f=fixture(t)
+  f.open()
+  const older={transactionId:401,timestamp:f.stamp(),meterStop:22}
+  f.stop();f.tick();f.status('Available');f.tick();f.status('Preparing');f.tick()
+  const next=f.start()
+  assert.equal(next.idTagInfo.status,'Accepted')
+  assert.notEqual(next.transactionId,401)
+  f.status('Charging')
+  const end={transactionId:next.transactionId,timestamp:f.stamp(),meterStop:23}
+  f.tick();f.restart();f.tick()
+  f.status('Preparing')
+  f.station.receive([2,'previous','StopTransaction',older])
+  assert.equal(f.store().load().hold,true)
+  assert.equal(f.station.read().canStop,false)
+  f.station.receive([2,'current','StopTransaction',end])
+  assert.deepEqual(f.store().readHistory().ended,[next.transactionId,401])
+  assert.deepEqual(f.sent,[])
+})
+
+test('An exact end during the boot mode read cannot enable Home until the read completes',async t=>{
+  const f=fixture(t)
+  f.open()
+  const end={transactionId:401,timestamp:f.stamp(),meterStop:22}
+  f.tick(20200);f.restart()
+  const s=f.station
+  s.changingMode=true
+  s.plugAndCharge=false
+  f.status('Preparing',{timestamp:f.stamp(-200)})
+  assert.equal(s.hold,true)
+  s.receive([2,'end','StopTransaction',end])
+  assert.deepEqual(f.store().readHistory()?.ended,[401])
+  assert.equal(s.read().canStart,false)
+  f.tick();f.status('Preparing')
+  await assert.rejects(s.write(true))
+  assert.equal(s.read().canStop,false)
+  assert.deepEqual(f.sent,[])
+  s.changingMode=false
+  s.plugAndCharge=true
+  assert.equal(s.read().canStart,true)
+  assert.equal(f.auth(),'Invalid')
+})
+
+for(const idle of ['Preparing','Finishing']) {
+  test('Repeated fresh '+idle+' retires a stale issuance even if the queued end never returns',t=>{
+    const f=fixture(t)
+    f.open()
+    f.restart()
+    f.tick()
+    f.status(idle)
+    assert.equal(f.station.read().canStart,false)
+    f.tick(16000)
+    f.status(idle)
+    assert.equal(f.store().load().hold,false)
+    assert.equal(f.station.read().canStart,false)
+    assert.deepEqual(f.store().readHistory().ended,[401])
+    f.tick()
+    f.status(idle)
+    assert.equal(f.station.read().canStart,true)
+    assert.equal(f.station.read().canStop,false)
+    assert.equal(f.auth(),'Invalid')
+    f.stop()
+    assert.deepEqual(f.sent,[])
+    f.restart()
+    f.tick()
+    f.status(idle)
+    assert.equal(f.station.read().canStart,true)
+    assert.equal(f.auth(),'Invalid')
+  })
+}
+for(const cause of ['replay','short','new boot','different state','warning','lost binding','changed journal',
+    'unauthenticated clock','fault','late','charging','meter','unknown stop','untimed','failed save']) {
+  test('Idle observation cannot clear an unresolved session after '+cause,t=>{
+    const f=fixture(t)
+    f.open()
+    f.restart()
+    f.tick()
+    const first=f.stamp()
+    f.status('Preparing')
+    if(cause==='new boot') f.boot()
+    if(cause==='warning') f.status('Preparing',{errorCode:'EVCommunicationError'})
+    if(cause==='lost binding') f.station.bindingCurrent=()=>false
+    if(cause==='changed journal') f.store().saveHistory({stop:Date.parse(first),refused:null,ended:[777]})
+    if(cause==='unauthenticated clock') f.status('Preparing',{timestamp:f.stamp(2000)})
+    if(cause==='fault') f.status('Faulted')
+    if(cause==='charging') f.status('Charging')
+    if(cause==='meter') f.meter()
+    if(cause==='unknown stop') f.stop(567)
+    if(cause==='untimed') f.status('Preparing',{timestamp:undefined})
+    if(cause==='failed save') f.station.recovery.save=()=>{throw Error('synthetic')}
+    f.tick(cause==='short'?13000:cause==='late'?120000:16000)
+    f.status(cause==='different state'?'Finishing':'Preparing',cause==='replay'?{timestamp:first}:{})
+    assert.equal(f.store().load().hold,true)
+    assert.equal(f.station.read().canStart,false)
+    assert.deepEqual(f.sent,[])
+  })
+}
+
+test('A station meter cannot take control of the connector or erase an end awaiting confirmation',t=>{
+  const f=fixture(t)
+  f.open()
+  const end=f.stamp()
+  f.restart()
+  f.tick()
+  f.status('Preparing')
+  assert.deepEqual(f.station.receive([2,'grid','MeterValues',{connectorId:0,meterValue:[f.sample()]}]),[3,'grid',{}])
+  f.station.receive([2,'queued','StopTransaction',{transactionId:401,timestamp:end,meterStop:23}])
+  assert.equal(f.store().load().hold,false)
+  assert.deepEqual(f.store().readHistory().ended,[401])
+})
+test('Undated Available never retires a saved session',t=>{
+  const f=fixture(t)
+  f.open()
+  f.restart()
+  f.status('Available',{timestamp:undefined})
+  assert.equal(f.store().load().issued?.id,401)
+  f.tick()
+  f.status('Preparing')
+  assert.equal(f.station.read().canStart,false)
+})
+test('A stale sample predating unplug cannot veto a fresh cable, a mixed batch can',t=>{
+  for(const mixed of [false,true]){
+    const f=fixture(t)
+    f.tick()
+    f.status('Available')
+    f.tick()
+    f.meter(891,mixed?[f.sample(-3600000),f.sample()]:[f.sample(-3600000)])
+    f.tick()
+    f.status('Preparing')
+    assert.equal(f.start().idTagInfo.status,mixed?'Invalid':'Accepted')
+  }
+})
+test('The EV communication warning preserves Stop for a known session and suppresses new grants',t=>{
+  const f=fixture(t)
+  f.open()
+  f.status('SuspendedEV',{errorCode:'EVCommunicationError'})
+  assert.equal(f.station.read().canStop,true)
+  f.stop()
+  f.tick()
+  f.status('Finishing',{errorCode:'EVCommunicationError'})
+  assert.equal(f.station.read().canStart,false)
+  assert.equal(f.auth(),'Invalid')
+})
+test('Case variation of the charger token does not create multiple physical sessions',t=>{
+  const f=fixture(t)
+  f.status('Preparing')
+  const row={connectorId:1,timestamp:f.stamp(),meterStart:12,idTag:'Example'}
+  const result=f.station.receive([2,'one','StartTransaction',row])[2]
+  assert.equal(result.idTagInfo.status,'Accepted')
+  assert.deepEqual(f.station.receive([2,'two','StartTransaction',{...row,idTag:'eXAMPLE'}])[2],result)
+  assert.equal(f.store().load().issued.id,result.transactionId)
+})
+
+for(const first of ['status','meter']) for(const after of [false,true]){
+  test('Only an ordered same-session historical meter may precede an end, '+first+' first, newer '+after,t=>{
+    const f=fixture(t)
+    f.open()
+    const sample=f.sample()
+    const stoppedAt=f.stamp(after?-500:500)
+    f.tick(10000)
+    f.restart()
+    f.tick()
+    if(first==='meter') f.meter(401,[sample])
+    f.status('Preparing')
+    if(first==='status') f.meter(401,[sample])
+    f.station.receive([2,'ended','StopTransaction',{transactionId:401,timestamp:stoppedAt,meterStop:40}])
+    assert.equal(f.store().load().hold,after)
+    assert.equal(f.store().readHistory()?.ended?.[0],after?undefined:401)
+    f.tick()
+    f.status('Preparing')
+    assert.equal(f.station.read().canStart,!after)
+  })
+}
+test('A delayed pong blocks unsolicited native grants as well as Home',t=>{
+  const f=fixture(t)
+  f.status('Preparing')
+  f.station.suspendWrites()
+  assert.equal(f.station.read().canStart,false)
+  assert.equal(f.auth(),'Invalid')
+  assert.equal(f.start().idTagInfo.status,'Invalid')
+  assert.equal(f.station.transaction,null)
+})
+test('An interrupted transport still accepts the current exact Stop',t=>{
+  const f=fixture(t)
+  f.open()
+  f.station.suspendWrites()
+  f.stop()
+  assert.deepEqual(f.store().readHistory().ended,[401])
+})
+
+for(const command of [false,true]) test('Preparing before an exact recovered end, Home Stop '+command,async t=>{
+  const f=fixture(t)
+  f.open(); f.restart(); f.tick()
+  f.status('SuspendedEV'); f.meter()
+  assert.equal(f.station.read().canStop,true)
+  const off=command && f.station.write(false)
+  if(command) f.station.receive([3,f.sent.at(-1)[1],{status:'Accepted'}])
+  f.tick()
+  f.status('Preparing')
+  assert.equal(f.station.read().canStop,false)
+  f.stop()
+  f.tick()
+  f.status('Preparing')
+  if(command) await off
+  assert.equal(f.store().load().hold,false)
+  assert.deepEqual(f.store().readHistory().ended,[401])
+  assert.equal(f.station.read().canStart,true)
+  assert.equal(f.auth(),'Invalid')
+  assert.equal(f.sent.length,Number(command))
+})
+for (const origin of ['native','Home']) test(origin+' Start rechecks profile after transaction persistence',async t=>{
+  const f=fixture(t),s=f.station
+  f.status('Preparing')
+  const waiting=origin==='Home' && assert.rejects(s.write(true))
+  if(waiting) s.receive([3,f.sent.at(-1)[1],{status:'Accepted'}])
+  const save=s.recovery.save
+  s.recovery.save=data=>{ save(data); if(data.issued)s.bindingCurrent=()=>false }
+  const resp=s.receive([2,'tx','StartTransaction',{connectorId:1,timestamp:f.stamp(),
+    meterStart:30,idTag:waiting?'home-tag':'DEFAULT'}])
+  assert.equal(resp[2].idTagInfo.status,'Invalid')
+  assert.equal(f.store().load().issued,null)
+  assert.equal(s.read().canStop,false)
+  if(waiting) await waiting
+})
+
+test('A rounded first status does not block two later independent idle reports',t=>{
+  const f=fixture(t)
+  f.open()
+  f.tick(500)
+  f.restart()
+  f.status('Preparing',{timestamp:f.stamp(-500)})
+  f.tick(16000)
+  f.status('Preparing')
+  assert.equal(f.station.read().canStart,false)
+  f.tick(16000)
+  f.status('Preparing')
+  f.tick()
+  f.status('Preparing')
+  assert.equal(f.station.read().canStart,true)
+  assert.deepEqual(f.sent,[])
+})
+for(const kind of ['revoked','expired during save','valid']){
+  test('Late ordinary Home event rechecks '+kind,async t=>{
+    const f=fixture(t),s=f.station
+    let valid=true
+    f.status('Preparing')
+    const wait=assert.rejects(s.write(true,()=>valid))
+    s.receive([3,f.sent.at(-1)[1],{status:'Accepted'}])
+    f.tick(kind==='expired during save'?29000:7000)
+    await wait
+    if(kind==='revoked') valid=false
+    const save=s.recovery.save
+    s.recovery.save=record=>{save(record);if(record.issued && kind==='expired during save') f.tick(3000)}
+    const expected=kind==='revoked'?'Invalid':'Accepted'
+    assert.equal(s.receive([2,'auth','Authorize',{idTag:'HOME-TAG'}])[2].idTagInfo.status,expected)
+    const response=s.receive([2,'event','StartTransaction',{connectorId:1,timestamp:f.stamp(),
+      idTag:'home-tag',meterStart:12}])
+    assert.equal(response[2].idTagInfo.status,kind==='valid'?'Accepted':'Invalid')
+    assert.equal(f.sent.length,1)
+  })
+}
+
+test('A terminal event predating a live recovery sample cannot close a newer session view',t=>{
+  const f=fixture(t)
+  f.open()
+  const before=f.stamp()
+  f.tick(60000)
+  f.restart()
+  f.tick()
+  f.status('Charging'); f.meter()
+  assert.equal(f.station.read().canStop,true)
+  f.station.receive([2,'old','StopTransaction',{transactionId:401,timestamp:before,meterStop:22}])
+  assert.equal(f.store().load().issued.id,401)
+  assert.equal(f.station.read().canStart,false)
+  f.tick()
+  f.stop()
+  assert.equal(f.store().load().issued,null)
+})
+
+for (const combined of [true,false]) test('Home Off preserves the latest sample time, combined batch '+combined,async t=>{
+  const f=fixture(t)
+  f.open()
+  const old=f.stamp()
+  f.tick(12000)
+  if(!combined) f.meter(401,[f.sample(-12000)])
+  f.meter(401,combined?[f.sample(-12000),f.sample()]:[f.sample()])
+  f.tick()
+  const done=f.station.write(false)
+  f.station.receive([3,f.sent.at(-1)[1],{status:'Accepted'}])
+  f.station.receive([2,'old','StopTransaction',{transactionId:401,timestamp:old,meterStop:10}])
+  assert.equal(f.store().load().issued.id,401)
+  assert.equal(f.station.read().canStart,false)
+  f.tick(); f.stop(); f.status('Finishing')
+  await done
+  assert.deepEqual(f.store().readHistory().ended,[401])
+})
+for(const mode of ['revoked','throws']) test('A pending Home tag cannot be authorized after permission '+mode,async t=>{
+  const f=fixture(t),s=f.station
+  f.status('Preparing')
+  let valid=true
+  const done=assert.rejects(s.write(true,()=>{
+    if(!valid && mode==='throws') throw Error('revoked')
+    return valid
+  }))
+  s.receive([3,f.sent.at(-1)[1],{status:'Accepted'}])
+  const request=[2,'a','Authorize',{idTag:'home-tag'}]
+  assert.equal(s.receive(request)[2].idTagInfo.status,'Accepted')
+  valid=false
+  assert.equal(s.receive(request)[2].idTagInfo.status,'Invalid')
+  assert.equal(s.receive([2,'b','Authorize',request[3]])[2].idTagInfo.status,'Invalid')
+  f.tick(7000)
+  await done
+  assert.equal(f.sent.length,1)
+})
+for(const operation of ['end','idle','older sample']) test('Withdrawal of a pending end receipt prevents '+operation+' settlement',t=>{
+  const f=fixture(t),db=createRecovery(f.dir,'TEST-ONLY','LAB-123','9'.repeat(64))
+  f.restart({recovery:db}); f.open()
+  const old=f.stamp(),sample=f.sample()
+  f.tick(4000); f.restart({recovery:db}); f.tick(); f.status('Preparing')
+  assert.equal(db.load().ending.id,401)
+  db.save({issued:null,stoppedAt:null,hold:true})
+  if(operation==='older sample')f.meter(401,[sample])
+  if(operation==='idle'){ f.tick(16000);f.status('Preparing') }
+  else f.station.receive([2,'q','StopTransaction',{transactionId:401,timestamp:old,meterStop:42}])
+  f.tick();f.status('Preparing')
+  assert.equal(f.station.read().canStart,false)
+  assert.equal(db.load().hold,true)
+  assert.equal(db.load().ending,undefined)
+  assert.deepEqual(f.sent,[])
+})
+
+for (const startup of ['resumed','BootNotification']) {
+  test('A network gap cannot erase the last meter time for a still-issued ID · '+startup,t=>{
+    const f=fixture(t),s=f.station
+    f.open()
+    const earlier=f.stamp()
+    f.tick(14000);f.meter()
+    f.tick();s.detach();f.tick()
+    if(startup==='resumed') {s.attach(frame=>f.sent.push(frame));s.beginConnection(true,true)}
+    else f.boot()
+    s.receive([2,'late-old','StopTransaction',{transactionId:401,timestamp:earlier,meterStop:20}])
+    assert.equal(f.store().load().issued?.id,401)
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.read().canStop,false)
+    f.tick(); f.stop(); f.tick(); f.status('Preparing')
+    assert.equal(f.store().load().issued,null)
+    assert.deepEqual(f.store().readHistory().ended,[401])
+    assert.equal(s.read().canStart,true)
+    assert.deepEqual(f.sent,[])
+  })
+}
+
+test('A fresh process rejects a stale end of the same active transaction, no monitoring required',t=>{
+  const f=fixture(t)
+  f.open()
+  const early=f.stamp()
+  f.tick(14000)
+  f.meter()
+  const current=f.stamp()
+  f.tick()
+  f.restart()
+  f.station.receive([2,'early','StopTransaction',{transactionId:401,timestamp:early,meterStop:22}])
+  assert.equal(f.store().load().issued?.id,401)
+  assert.equal(f.station.read().canStop,false)
+  f.station.receive([2,'current','StopTransaction',{transactionId:401,timestamp:current,meterStop:22}])
+  f.tick();f.status('Preparing')
+  assert.equal(f.station.read().canStart,true)
+  assert.deepEqual(f.store().readHistory().ended,[401])
+  assert.deepEqual(f.sent,[])
+})
+test('Only the last verified time survives restart, isolated by issuer, ID and Start',t=>{
+  const f=fixture(t)
+  f.open()
+  f.tick(15000)
+  f.meter()
+  const ref=f.store().load().issued
+  const path=join(f.dir,'meter-time.json')
+  const before=fs.readFileSync(path,'utf8'),time=Date.parse(f.stamp())
+  const info=fs.statSync(path)
+  assert.equal(info.mode&0o777,0o600)
+  assert.deepEqual(Object.keys(JSON.parse(before)).sort(),['at','digest','version'])
+  assert.equal(f.store().meterTime(ref),time)
+  assert.equal(f.store().meterTime({...ref,id:402}),0)
+  assert.equal(f.store().meterTime({...ref,t:ref.t+1}),0)
+  assert.equal(createRecovery(f.dir,'OTHER','LAB-123').meterTime(ref),0)
+  f.meter()
+  f.tick()
+  f.meter(401,[f.sample(-1000)])
+  f.meter(401,[f.sample(2000)])
+  assert.equal(fs.statSync(path).ino,info.ino)
+  assert.equal(fs.readFileSync(path,'utf8'),before)
+  f.restart()
+  assert.equal(f.station.read().canStop,false)
+  f.status('Charging')
+  assert.equal(f.station.read().canStop,false)
+  f.meter()
+  assert.equal(f.station.read().canStop,true)
+})
+test('A private timestamp write failure preserves live Stop without making an unsolicited command',t=>{
+  const f=fixture(t)
+  f.open()
+  f.station.recovery.noteMeter=()=>{throw Error('test device full')}
+  f.tick()
+  f.meter()
+  assert.equal(f.station.read().canStop,true)
+  assert.equal(f.station.recoveryFailed,true)
+  assert.deepEqual(f.sent,[])
+})
+
+for(const idle of ['Preparing','Finishing']){
+  for(const cause of ['ordered','prior foreign','malformed','future sample','old sample','tied status',
+    'older end','later end','wrong reference','no clock','changed settings','intervening fault','subsecond tie']){
+    test('Returning meter before '+idle+' and delayed Stop · '+cause,t=>{
+      const f=fixture(t)
+      f.open()
+      f.restart()
+      const s=f.station
+      s.beginConnection(true,true)
+      f.tick(cause==='subsecond tie'?41800:41000)
+      if(cause==='prior foreign')f.meter(777)
+      if(cause==='malformed')f.meter('401')
+      f.meter(401,[f.sample(cause==='future sample'?1000:0)])
+      const sampleTime=f.stamp()
+      f.tick(cause==='old sample'?35000:4000)
+      const end=f.stamp()
+      f.tick()
+      if(cause==='changed settings')s.bindingCurrent=()=>false
+      f.status(idle,cause==='tied status'?{timestamp:sampleTime}:cause==='no clock'?{timestamp:undefined}:
+        cause==='subsecond tie'?{timestamp:new Date(Date.parse(sampleTime)-300).toISOString()}:{})
+      assert.equal(s.read().canStop,false)
+      assert.equal(s.read().canStart,false)
+      if(cause==='intervening fault')f.status('Faulted')
+      f.tick(2000)
+      const report={transactionId:cause==='wrong reference'?777:401,meterStop:23,
+        timestamp:cause==='older end'?new Date(Date.parse(sampleTime)-1000).toISOString():
+          cause==='later end'?f.stamp():end}
+      assert.deepEqual(s.receive([2,'end','StopTransaction',report]),[3,'end',{}])
+      assert.equal(s.read().canStop,false)
+      assert.equal(s.read().canStart,false)
+      if(cause==='ordered'){
+        assert.equal(f.store().load().hold,false)
+        assert.deepEqual(f.store().readHistory().ended,[401])
+        f.tick()
+        f.status(idle)
+        assert.equal(s.read().canStart,true)
+        assert.equal(s.read().canStop,false)
+        assert.equal(f.auth(),'Invalid')
+      }else{
+        // An undated status is ignored. The Stop then follows the ordinary
+        // exact-ID path. None of the conflicting sequences may clear a hold.
+        if(cause!=='no clock')assert.equal(f.store().load().hold,true,cause)
+        assert.equal(s.read().canStart,false)
+        assert.equal(s.read().canStop,false)
+      }
+      assert.deepEqual(f.sent,[])
+    })
+  }
+}
+
+for(const idle of ['Finishing','Preparing']){
+  for(const order of ['old end','old idle','valid end']){
+    test('Queued '+idle+' retains the latest exact sample within a second · '+order,t=>{
+      const f=fixture(t)
+      f.open()
+      f.restart()
+      f.station.beginConnection(true,true)
+      f.tick(41800)
+      const at=offset=>f.stamp(offset)
+      const stale=at(-400), good=at(100), boundary=at(order==='old idle'?-300:200)
+      f.meter()
+      f.meter(401,[f.sample(-600)])
+      f.tick(1200)
+      f.status(idle,{timestamp:boundary})
+      const ready=order==='valid end'
+      const frame={transactionId:401,timestamp:ready?good:stale,meterStop:23}
+      assert.deepEqual(f.station.receive([2,'end','StopTransaction',frame]),[3,'end',{}])
+      assert.equal(f.store().load().hold,!ready)
+      assert.equal(f.store().readHistory()?.ended.includes(401)??false,ready)
+      assert.equal(f.station.read().canStop,false)
+      assert.equal(f.station.read().canStart,false)
+      assert.deepEqual(f.sent,[])
+    })
+  }
+}
+
+// A real Boot can follow a station power cycle with the cable still attached.
+// A matching sample is a lower time bound for a queued end, never a grant.
+for(const idle of ['Preparing','Finishing']){
+  for(const cause of ['ordered','interrupted Stop','restart before Boot','no prior enrollment','revoked',
+    'revoked after idle','blocked registration','failed registration','wrong ID','older end','future end',
+    'older idle','tied idle','stale meter','foreign sample','missing end','fault','changed binding',
+    'changed history','another Boot','resumed after idle','expired window']){
+    test('Boot with current meter before '+idle+' and delayed end · '+cause,async t=>{
+      const f=fixture(t)
+      const recovery=createRecovery(f.dir,'TEST-ONLY','LAB-123','a'.repeat(64))
+      let current=true,blocked=false
+      const options={recovery,bindingCurrent:()=>current,
+        enrolled:()=>!blocked && current && recovery.recognition.matches(Date.parse(f.stamp()))}
+      f.restart(options)
+      if(cause!=='no prior enrollment')recovery.recognition.remember(Date.parse(f.stamp()))
+      f.open()
+      if(cause==='interrupted Stop'){
+        const pending=assert.rejects(f.station.write(false),/unknown/)
+        f.station.detach()
+        await pending
+      }
+      f.tick(60000)
+      if(cause==='revoked')recovery.recognition.forget()
+      if(cause==='blocked registration')blocked=true
+      if(cause==='restart before Boot')f.restart(options)
+      else assert.equal(f.boot(),'Accepted')
+      const s=f.station
+      assert.equal(s.resumed,false)
+      recovery.recognition.remember(Date.parse(f.stamp()))
+      blocked=cause==='failed registration'
+      f.tick(3800)
+      const old=f.stamp(-400),sample=f.stamp(),end=f.stamp(100)
+      f.meter(cause==='foreign sample'?402:401)
+      f.meter(401,[f.sample(-600)])
+      f.tick(cause==='stale meter'?30000:1200)
+      f.status(idle,{timestamp:cause==='older idle'?old:cause==='tied idle'?sample:f.stamp()})
+      assert.ok(recovery.load().hold)
+      assert.equal(s.read().canStop,false)
+      assert.equal(s.read().canStart,false)
+      if(cause==='changed binding')current=false
+      if(cause==='changed history')recovery.saveHistory({stop:Date.parse(end),ended:[999],refused:null})
+      if(cause==='revoked after idle')recovery.recognition.forget()
+      if(cause==='fault')f.status('Faulted')
+      if(cause==='another Boot')f.boot()
+      if(cause==='resumed after idle'){
+        s.detach()
+        s.attach(msg=>f.sent.push(msg))
+        s.beginConnection(true,true)
+      }
+      f.tick(cause==='expired window'?120000:1000)
+      if(cause!=='missing end'){
+        const event={transactionId:cause==='wrong ID'?402:401,meterStop:24,reason:'PowerLoss',
+          timestamp:cause==='older end'?old:cause==='future end'?f.stamp():end}
+        assert.deepEqual(s.receive([2,'end','StopTransaction',event]),[3,'end',{}])
+      }
+      assert.equal(s.read().canStop,false)
+      assert.equal(s.read().canStart,false)
+      const matched=['ordered','interrupted Stop','restart before Boot'].includes(cause)
+      if(matched){
+        assert.equal(recovery.load().stoppedAt,Date.parse(end))
+        assert.deepEqual(recovery.readHistory().ended,[401])
+        assert.equal(s.read().unconfirmed,undefined)
+        f.status(idle,{timestamp:sample})
+        assert.equal(s.read().canStart,false)
+      }
+      f.tick(16000);f.status(idle)
+      f.tick();f.status(idle)
+      assert.equal(recovery.load().hold,!matched)
+      assert.equal(s.read().canStart,matched)
+      assert.equal(s.read().canStop,false)
+      assert.equal(f.auth(),'Invalid')
+      assert.deepEqual(f.sent.map(frame=>frame[2]),cause==='interrupted Stop'?['RemoteStopTransaction']:[])
+    })
+  }
+}

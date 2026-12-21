@@ -261,6 +261,44 @@ test('Commission a software controller, report four measurements and observe the
     await last
     await wait(()=>remote.state.onOff.onOff===false)
     assert.equal(f.actions().length,3)
+
+    // After that completed Stop the same paired controller can face a
+    // different stream without any saved refusal. Keep the cable in.
+    assert.equal(s.history.refused,null)
+    assert.equal(s.history.ended[0],303)
+    f.tick();f.status();f.tick();f.sample(777)
+    f.tick(16000);f.sample(777);f.tick();f.status();f.tick(15000);f.sample(777)
+    await last
+    await wait(()=>remote.state.bridgedDeviceBasicInformation.reachable===true &&
+      remote.state.onOff.onOff===false)
+    assert.equal(s.read().resume,'new')
+    assert.equal(s.read().canStop,false)
+    assert.equal(f.actions().length,3)
+    const fresh=remote.commandsOf('onOff').on()
+    fresh.catch(()=>{})
+    await wait(()=>s.read().pending==='start')
+    f.cfg()
+    assert.equal(f.actions()[3][2],'RemoteStartTransaction')
+    f.ack();f.tick()
+    const issued=f.start(f.actions()[3][3].idTag)
+    assert.equal(issued.idTagInfo.status,'Accepted')
+    assert.ok(![301,302,303,777].includes(issued.transactionId))
+    f.status('SuspendedEV')
+    await fresh
+    await last
+    await outlet.update(s.read(),{at:Date.now(),powerW:0})
+    await wait(()=>remote.state.onOff.onOff===true &&
+      remote.state.electricalPowerMeasurement.activePower!=null &&
+      Number(remote.state.electricalPowerMeasurement.activePower)===0)
+    const end=remote.commandsOf('onOff').off()
+    end.catch(()=>{})
+    await wait(()=>s.read().pending==='stop')
+    assert.deepEqual(f.actions()[4].slice(2),['RemoteStopTransaction',{transactionId:issued.transactionId}])
+    f.ack();f.tick();f.stop(issued.transactionId);f.tick();f.status('Finishing')
+    await end
+    await last
+    await wait(()=>remote.state.onOff.onOff===false && remote.state.bridgedDeviceBasicInformation.reachable===true)
+    assert.equal(f.actions().length,5)
     assert.equal(warnings.some(line=>/state update failed|registration failed/.test(line)),false)
   } finally {
     await outlet.close()

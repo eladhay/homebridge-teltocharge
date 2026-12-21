@@ -70,7 +70,7 @@ test('Synthetic WSS station requires owner consent, a confirmed reboot and a fre
       assert.deepEqual(reply.slice(0,2),[3,id])
       return reply[2]
     }
-    const status=name=>call('StatusNotification',{connectorId:1,status:name,errorCode:'NoError'})
+    const status=name=>call('StatusNotification',{connectorId:1,status:name,errorCode:'NoError',timestamp:new Date().toISOString()})
     const boot=async()=>assert.equal((await call('BootNotification',{chargePointSerialNumber:serial,
       chargePointVendor:'Teltonika',chargePointModel:'EVC121'})).status,'Accepted')
     const modeKey='PlugAndChargeNoAuth'

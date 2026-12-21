@@ -16,6 +16,18 @@ Use a maintained Homebridge 2 installation for a new deployment. Homebridge 1.11
 
 Native plug and charge may allow anyone with access to the cable to charge. Verify the behavior of a fresh plug-in with the owner present. The one-use setup permit can change its persistent authorization mode. An unclaimed change expires after five minutes or when the listener restarts. Cancel expired requests and verify the station before trying again. Keep backups away from older preview installations, which may still act on recently queued permissions. Check the value by readback, keep the permit files private, and review backup access. The HomeKit outlet requires an authenticated HAP session.
 
+## Local connection history
+
+The owner-only live report keeps counts, timestamps and up to 32 fixed event categories from the current listener. Anonymous connection attempts can include other clients. This history excludes peer addresses, credentials, identifiers, payloads and readings. The last file may remain until replaced. Counters have no control authority. In verified Default ID mode, anyone with access to the cable may request a new session immediately after Off. Keep this in mind when enabling unattended charging.
+
+## Charger identity on reconnect
+
+The listener validates the model and serial on startup. Both inspection and manual mode can store this acceptance in the owner-only `station.json`. Its digest binds it to the identity, serial, listener address and port, password digest, certificate and outlet identity. Registration persists across ordinary reconnects. A rejected identity revokes it. A different credential set requires fresh enrollment. Current control policy and connector evidence are checked independently.
+
+The optional [offline migration](docs/INSTALL.md#upgrade-a-previously-registered-charger) imports only evidence of prior enrollment. Run it only on an owner-verified private backup from a version that required an accepted Boot. The old report itself cannot prove its source version or exclude a subsequent mismatch. Anyone who can replace the service account’s private files can compromise local records. Verify backup provenance and integrity separately. Never copy the report into live storage or overwrite a revocation.
+
+Every connection still needs the configured TLS endpoint, credential, path and OCPP subprotocol. Level 2 authenticates the client using a shared credential. Anyone who copies that credential might impersonate the wallbox. Keep the setup bundle private. Change credentials if they may have leaked. A prior device check cannot restore commands, cached power, automatic permissions or the authority to stop a transaction.
+
 ## Editor and recovery boundary
 
 Use the authenticated Homebridge UI over HTTPS or locally on the server. Any administrator with access to these settings can provision the station, replace its credentials or approve card-free access. The wizard uses Homebridge UI's own child process and request channel. It exposes no additional HTTP service or Start and Stop buttons for real hardware.
@@ -31,6 +43,8 @@ Without both runtime markers set by Homebridge UI 5.30.2 (`UIX_BASE_PATH` and `U
 Certificate creation uses a temporary owner-only directory inside bridge storage. The one-use issuer key is encrypted with a random passphrase delivered to OpenSSL through a pipe. The wizard removes the workspace on success or error. After an abrupt process termination a private signing directory may remain. Treat it as sensitive because it can contain the server key. Keep it out of support requests.
 
 Profile writes and device requests take effect independently of the platform save. The bridge rechecks its profile before accepting new sessions. A mismatch disables new starts and authorizations. Restart the child to load new settings. State recovery never restores a pending command. Stop requires a known transaction and an authenticated request from a paired HomeKit or Matter controller. In Default ID mode, an explicit Home On can include a Stop for a previously declined request if this bridge assigned its ID and verified the current paused stream. This applies to automations too. A matching stop event, acceptance and a newer ready connector report must precede a new Start. Meter IDs alone never authorize Stop. See [recovery procedures](docs/INSTALL.md#recover-a-session).
+
+The private `meter-time.json` records the most recent validated transaction sample time with a digest, even when the optional dashboard is disabled. It stores no energy readings or transaction number. Protect it with the other recovery data.
 
 Keep the owner-only `history.json` with the private bridge backup. It records up to eight retired IDs and one declined event fingerprint with its assigned ID and timestamp. Its digest binds it to the configured station. The record contains no raw authorization tag, controller credential or permission to start charging. Editing or copying it between stations can prevent recovery.
 
@@ -53,3 +67,5 @@ If a command times out or Home loses contact, check the car and charger directly
 ## Reporting an issue
 
 For a suspected vulnerability, use [GitHub private vulnerability reporting](https://github.com/eladhay/homebridge-teltocharge/security/advisories/new) when available. If the form is unavailable, request a private contact from the maintainer without disclosing technical details publicly. Include the affected revision, Node and Homebridge versions, relevant mode, expected behavior and a sanitized reproduction. Use synthetic event data when possible. Omit credentials, keys, real serials, station URLs, household settings, access tags, unredacted logs and identifying screenshots.
+
+The private `refusal.json` holds at most one transaction number, time and binding-specific fingerprint for duplicate refusal detection. It never supplies a command target. Protect it with the other local station records. Restore backups only for the original wallbox.

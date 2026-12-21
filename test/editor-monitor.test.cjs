@@ -60,6 +60,47 @@ test('A paused three-phase session shows measured zeros, neutral and offered cur
   assert.doesNotMatch(html,/class="no-value"/)
 })
 
+const connectorOnly={...live,connector:'SuspendedEVSE',session:false,uncertain:true,sessionMismatch:true,
+  displayStopped:true,canStop:false,canStart:false,meter:null,connectorMeter:{...meter,powerW:0,energyWh:123450}}
+
+test('Connector readings are distinct from session readings and use only reported fields',()=>{
+  const source={...connectorOnly.connectorMeter,currentA:null,voltageV:null,transactionId:'PRIVATE',
+    phases:{L1:{currentA:0,voltageV:231},L2:{currentA:0.1,voltageV:'<em>PRIVATE</em>'},
+      '<script>PRIVATE</script>':{voltageV:432}}}
+  const view=meterSnapshot({...connectorOnly,connectorMeter:source},now)
+  assert.match(view,/role="status">Connector only</)
+  assert.match(view,/9 s ago/)
+  assert.match(view,/do not confirm a session/)
+  assert.doesNotMatch(view,/PRIVATE|432|>Fresh<|>Paused<|require a confirmed|Stop available|Start available/)
+  for(const label of ['Power0 W','Energy register123.45 kWh','Current drawnL10 AL20.1 A',
+    'Current offered32 A','VoltageL1231 V','Temperature-3 °C'])
+    assert.ok(meterValues(view).includes(label),label)
+  const phased={...source,powerW:null,phases:{L1:{powerW:0},L2:{powerW:0},L3:{powerW:0}}}
+  assert.match(meterValues(meterSnapshot({...connectorOnly,connectorMeter:phased},now)),/PowerL10 WL20 WL30 W/)
+  const session=meterSnapshot({...live,connectorMeter:source},now)
+  assert.match(meterValues(session),/Power7 kW/)
+  assert.doesNotMatch(session,/Connector only|123.45 kWh/)
+  assert.ok(meterAccess({...state,live:connectorOnly},now).reason)
+})
+
+test('A stale, contradictory or unverified connector sample cannot become a zero-power reading',()=>{
+  const sample=patch=>({connectorMeter:{...connectorOnly.connectorMeter,...patch}})
+  for(const patch of [
+    {connectorMeter:null},{connector:'Charging'},{connector:'SuspendedEV'},{connector:'Unknown'},
+    {connectorAt:now-120000},{monitoring:false},{authenticated:false},{identified:false},
+    {listening:false},{error:'disconnected'},{at:now-15001},{session:true},{pending:true},
+    {canStop:true},{displayStopped:false},{uncertain:false},{sessionMismatch:false},
+    {reporting:{state:'unverified'}},{reporting:{state:'enabled',busy:true}},
+    sample({at:now+1}),sample({at:now-30000}),sample({at:'PRIVATE'}),sample({energyWh:null}),
+    sample({energyWh:-1}),sample({energyWh:'PRIVATE'}),sample({powerW:1}),sample({powerW:null}),
+    sample({phases:{L2:{powerW:3}}}),sample({powerW:null,phases:{L1:{powerW:0},L2:{powerW:0}}})
+  ]){
+    const html=meterSnapshot({...connectorOnly,...patch},now)
+    assert.doesNotMatch(html,/Connector only|PRIVATE|>Fresh<|>Paused</)
+    assert.equal(meterValues(html).match(/—/g)?.length,6)
+  }
+})
+
 test('A heartbeat cannot revive a stale, uncertain, missing, offline or unapproved reading',()=>{
   const view=patch=>meterSnapshot({...live,...patch},now)
   for(const connector of ['SuspendedEV','SuspendedEVSE']){
@@ -74,8 +115,10 @@ test('A heartbeat cannot revive a stale, uncertain, missing, offline or unapprov
     [{meter:null},'No readings'],[{meter:{...meter,at:now+1}},'No readings'],[{meter:{}},'No readings'],
     [{meter:{...meter,at:now-45000}},'Stale'],[{monitoring:false},'Monitoring off'],
     [{session:false},'No readings'],[{uncertain:true},'No readings'],[{connector:'Faulted'},'No readings'],
-    [{identified:false},'Offline'],[{listening:false},'Offline'],[{authenticated:false},'Offline'],
-    [{at:now-15001},'Offline'],[{error:'disconnected'},'Offline']
+    [{connectorAt:now-120000},'No readings'],[{connectorAt:null},'No readings'],
+    [{identified:false},'Waiting'],[{listening:false},'Waiting'],[{authenticated:false},'Waiting'],
+    [{at:now-15001},'No update'],[{error:'disconnected'},'Offline'],[{error:'stopped'},'Stopped'],
+    [{error:'identity'},'Check setup'],[{at:now-15001,error:'disconnected'},'No update']
   ]){
     const html=view(patch)
     assert.ok(html.includes('>'+label+'<'))
@@ -119,9 +162,10 @@ test('Matter review changes only the opt-in, preserves HAP and cannot silently r
 
 // Drive the shipped event handlers. A minimal modal and fake timers keep the
 // test independent of the host, real storage, sockets and browser packages.
-async function modal(){
+async function modal(patch={}){
   const config=[{platform:'TeltoCharge',mode:'manual',_bridge:{username:'02:03:04:05:06:07'}}]
-  const current=structuredClone(state)
+  const current=structuredClone({...state,...patch})
+  let time=now
   current.live.monitoring=false
   current.live.meter=null
   current.live.reporting={state:'idle',busy:false,canRestore:false}
@@ -136,6 +180,7 @@ async function modal(){
           nodes.delete('tc-meter-enable')
           nodes.delete('tc-meter-restore')
         }
+        if(id==='tc-view')nodes.delete('tc-reactivate')
         for(const [,key] of markup.matchAll(/ id="(tc-[\w-]+)"/g))create(key)
       }
     }
@@ -154,24 +199,271 @@ async function modal(){
     }
   }
   const page={window:{location:{pathname:'/ui/index.html'},homebridge:host,addEventListener(){}},
-    document:{getElementById:id=>nodes.get(id)},Date:class extends Date{static now(){return now}},
+    document:{getElementById:id=>nodes.get(id)},Date:class extends Date{static now(){return time}},
     setTimeout(fn,ms){const task={fn,ms};timers.add(task);return task},
     clearTimeout(task){timers.delete(task)}}
   runInNewContext(readFileSync(editor,'utf8'),page)
   await host.ready()
   const click=action=>nodes.get('tc').click({target:{closest:()=>({dataset:{action}})}})
-  const poll=()=>[...timers].find(t=>t.ms===5000).fn()
-  return {click,poll,current,config,node:id=>nodes.get('tc-'+id),calls}
+  const fire=ms=>{
+    const task=[...timers].find(t=>t.ms===ms)
+    assert.ok(task,'Missing '+ms+' ms timer')
+    timers.delete(task)
+    return task.fn()
+  }
+  const node=id=>nodes.get('tc-'+id)
+  const checks=()=>node('check-status').html??node('view').html
+  return {click,poll:()=>fire(5000),current,config,node,calls,checks,fire,
+    host,document:page.document,advance:ms=>{time+=ms}}
 }
 
+test('Checks distinguish a recognized secure profile from a verified boot and drop invalid recognition',async t=>{
+  const {readCommission}=require(join(root,'lib','commission.js'))
+  const {mkdtempSync,rmdirSync}=require('node:fs')
+  const storage=mkdtempSync(join(require('node:os').tmpdir(),'telto-editor-'))
+  t.after(()=>rmdirSync(storage))
+  const {checks,current,poll}=await modal()
+  assert.match(checks(),/>Verified</)
+  assert.doesNotMatch(checks(),/>Recognized</)
+  const sanitized=patch=>readCommission(storage,state,
+    {...live,at:Date.now(),revision:state.revision,recognized:true,...patch}).live
+  const report=sanitized({})
+  assert.equal(report.recognized,true)
+  current.live={...report,at:now}
+  await poll()
+  assert.match(checks(),/>Recognized</)
+  assert.match(checks(),/earlier model and serial check/)
+  assert.doesNotMatch(checks(),/>Verified</)
+  for(const patch of [{recognized:'true'},{authenticated:false},{identified:false},{error:'identity'}])
+    assert.equal(sanitized(patch).recognized,undefined)
+  current.live.identified=false
+  await poll()
+  assert.doesNotMatch(checks(),/>Recognized<|>Verified<|earlier model and serial check/)
+})
+
+function assertExpired({node,checks}){
+  assert.doesNotMatch(node('connection').className,/\bok\b/)
+  assert.notEqual(node('connection').textContent,'Connected')
+  assert.match(checks(),/No recent bridge update/)
+  assert.match(checks(),/Session status unknown/)
+  assert.doesNotMatch(checks(),/>Connected<|>Verified<|>Recognized<|>Listening<|Stop available|Start available|Session confirmed/)
+}
+
+test('Checks expire independently of a stalled poll and accept only a fresh response',async()=>{
+  const m=await modal()
+  assert.match(m.checks(),/Session confirmed · Stop available/)
+  let finish
+  m.host.request=()=>new Promise(resolve=>{finish=resolve})
+  const pending=m.poll()
+  m.advance(15001)
+  m.fire(15001)
+  assertExpired(m)
+  finish({...m.current,live:{...live,at:now+15001}})
+  await pending
+  assert.equal(m.node('connection').textContent,'Connected')
+  assert.match(m.checks(),/Stop available/)
+  m.host.request=async()=>structuredClone(m.current)
+  await m.poll()
+  assertExpired(m)
+})
+
+test('A report that expires during the Checks repaint gets an immediate expiry timer',async()=>{
+  const m=await modal()
+  m.advance(15000)
+  // Simulate a slow DOM write between rendering status and arming its timer.
+  const body=m.node('check-status')
+  const setter=Object.getOwnPropertyDescriptor(body,'innerHTML').set
+  Object.defineProperty(body,'innerHTML',{set(html){setter.call(body,html);m.advance(1)}})
+  await m.poll()
+  m.fire(1)
+  assertExpired(m)
+})
+
+test('Live monitoring clears a positive reading if any deadline passes during its repaint',async()=>{
+  for(const [patch,label] of [
+    [{at:now-15000,connectorAt:now-20000},'No update'],
+    [{connectorAt:now-119999},'No readings'],
+    [{meter:{...meter,at:now-44999}},'Stale']
+  ]){
+    const m=await modal()
+    await m.click('monitor')
+    m.current.live={...live,...patch}
+    const body=m.node('meter-body')
+    const setter=Object.getOwnPropertyDescriptor(body,'innerHTML').set
+    Object.defineProperty(body,'innerHTML',{set(html){setter.call(body,html);m.advance(1)}})
+    await m.poll()
+    assert.match(body.html,/>Fresh</)
+    m.fire(1)
+    assert.ok(body.html.includes('>'+label+'<'))
+    assert.doesNotMatch(meterValues(body.html),/7 kW|43 kWh/)
+  }
+})
+
+test('Both manual and automatic Checks refresh remove live status on errors and timeout',async()=>{
+  for(const manual of [false,true])for(const timeout of [false,true]){
+    const m=await modal()
+    m.host.request=async()=>{if(timeout)return new Promise(()=>{});throw Error('PRIVATE')}
+    const pending=manual?m.click('refresh'):m.poll()
+    if(timeout){
+      m.advance(15001)
+      m.fire(15001)
+      assertExpired(m)
+      m.advance(29999)
+      m.fire(45000)
+    }
+    await pending
+    assertExpired(m)
+    assert.equal(m.node('note').className,'issue')
+    assert.doesNotMatch(m.node('note').textContent,/PRIVATE/)
+    if(timeout)assert.match(m.node('note').textContent,/has not answered/)
+  }
+})
+
+test('An active approval input survives normal refresh without freezing Checks or extending the deadline',async()=>{
+  const m=await modal({aligned:false})
+  const input=m.node('reactivate')
+  input.checked=true
+  input.tagName='INPUT'
+  m.document.activeElement=input
+  m.node('view').contains=node=>node===input
+  m.node('offline').open=true
+  m.current.live={...live,at:now-3000,canStop:false}
+  await m.poll()
+  assert.match(m.checks(),/Stop unavailable/)
+  await m.click('refresh')
+  assert.equal(m.node('reactivate'),input)
+  assert.equal(input.checked,true)
+  assert.equal(m.node('offline').open,true)
+  m.advance(12001)
+  m.fire(12001)
+  assertExpired(m)
+  assert.equal(input.checked,false)
+})
+
+test('Connection history can show an empty listener and pre-authentication events without granting Home control',async()=>{
+  const {current,node,checks,poll,click,calls}=await modal()
+  const panel=node('link')
+  assert.equal(panel.hidden,true)
+  assert.match(node('view').html,/<details id="tc-link"[^>]*><summary>Connection history · Read only<\/summary>/)
+  assert.doesNotMatch(node('view').html,/<details id="tc-link"[^>]* open/)
+  const link={since:now-60000,counts:{},events:[]}
+  current.live={...live,link,authenticated:false,identified:false,session:false,
+    connector:'Unknown',connectorAt:null,canStop:false,error:null}
+  const body=()=>node('link-body').html
+  await poll()
+  assert.equal(panel.hidden,false)
+  assert.ok(!panel.open)
+  assert.ok(body().includes(new Date(link.since).toISOString()))
+  assert.match(text(body()),/TCP connections 0.*TLS handshakes 0.*OCPP connections 0/s)
+  assert.match(body(),/No events yet/)
+  panel.open=true
+  node('offline').open=true
+  link.counts={tcp:2,tls:1,tlsFailed:1,denied:1}
+  link.events=['tcp','tlsFailed','tcp','tls','upgrade','denied'].map((stage,i)=>({stage,at:now-5000+i*1000}))
+  await poll()
+  await click('refresh')
+  assert.equal(panel,node('link'))
+  assert.equal(panel.open,true)
+  assert.equal(node('offline').open,true)
+  assert.match(text(body()),/TCP connections 2.*TLS handshakes 1.*OCPP connections 0/s)
+  assert.match(body(),/before authentication.*other devices/)
+  assert.match(body(),/WebSocket request denied \(403\).*TLS handshake completed.*TLS handshake failed/s)
+  assert.doesNotMatch(body(),/button|data-action|<input|<a |\bConnected\b/)
+  assert.doesNotMatch(checks(),/>Connected<|>Verified<|Start available|Stop available/)
+  link.events=Array.from({length:32},(_,i)=>({at:now-31000+i*1000,stage:'tcp'}))
+  link.counts.tcp=32
+  await poll()
+  assert.equal(body().match(/TCP connection received/g)?.length,8)
+  assert.ok(body().includes(new Date(now-7000).toISOString()))
+  assert.ok(!body().includes(new Date(now-8000).toISOString()))
+  assert.equal(node('link'),panel)
+  assert.equal(panel.open,true)
+  assert.ok(calls.every(c=>c.path==='/state'))
+})
+
+test('History distinguishes charging authorization and reported stop reasons from login and current control',async()=>{
+  const {current,node,checks,poll,calls}=await modal()
+  const stages=['authAccepted','authDenied','authAfterStop','endRemote','endPowerLoss','endReboot','endOther','endUnspecified']
+  const link={since:now-60000,counts:{authAccepted:5,authDenied:1,authAfterStop:2},events:stages.map(stage=>({stage,at:now}))}
+  current.live.link=link
+  await poll()
+  const history=()=>text(node('link-body').html)
+  assert.match(history(),/Charging authorization accepted/)
+  assert.match(history(),/Charging authorization declined/)
+  assert.match(history(),/Default ID authorized after Stop/)
+  for(const reason of ['Remote','Power loss','Reboot','Other','Unspecified'])
+    assert.ok(history().includes('Reported stop reason · '+reason))
+  assert.match(checks(),/Stop available/)
+  assert.doesNotMatch(checks(),/authorized after Stop|Start available/)
+  link.events=Array.from({length:32},()=>({stage:'heartbeat',at:now}))
+  await poll()
+  assert.doesNotMatch(history(),/Default ID authorized after Stop|Reported stop reason/)
+  assert.match(history(),/Charging requests accepted 5 \(including 2 with Default ID after Stop\) · Declined 1/)
+  assert.doesNotMatch(history(),/declined after Stop|stopped session automatically|On once in Home|charging started/i)
+  assert.doesNotMatch(node('link-body').html,/data-action|<button|<input/)
+  for(const value of [0,undefined,-1,'2','<em>PRIVATE<\/em>']){
+    link.counts.authAfterStop=value
+    await poll()
+    assert.match(history(),/Charging requests accepted 5 · Declined 1/)
+    assert.doesNotMatch(history(),/after Stop|PRIVATE|On once in Home/)
+  }
+  assert.ok(calls.every(c=>c.path==='/state'))
+})
+
+test('Access explains that Default ID can allow another session on the same cable after Home Off',async()=>{
+  for(const nativeNoAuth of [false,true]){
+    const {click,node,calls}=await modal({nativeNoAuth,allowDefaultId:nativeNoAuth,original:null,
+      live:{...live,nativeActive:nativeNoAuth,native:{value:'2',verified:true}}})
+    await click('step-5')
+    const access=text(node('view').html)
+    assert.match(access,/With Default ID, Off in Home ends only the current session/)
+    assert.match(access,/wallbox may request another session immediately on the same cable/)
+    assert.match(access,/car may wait for its schedule/)
+    assert.ok(calls.every(c=>c.path==='/state'))
+  }
+})
+
+test('Only local labels, bounded counts and in-window dates appear in the listener history',async()=>{
+  const {current,node,checks,poll,advance,fire}=await modal()
+  const unsafe='<em>PRIVATE</em>'
+  const since=now-60000
+  const link={since,counts:{tcp:42,tls:unsafe,accepted:-1,meter:1,status:3,other:unsafe},events:[
+    null,{at:now,stage:unsafe},{at:now,stage:'constructor'},{at:now,stage:'__proto__'},
+    {at:now,stage:['tcp']},{at:since-1,stage:'timeout'},{at:now+1,stage:'closed'},
+    {at:unsafe,stage:'upgrade'},{at:now,stage:'start',id:unsafe},
+    {at:now,stage:'stop',transactionId:unsafe},{at:now,stage:'status',address:unsafe}
+  ]}
+  current.live={...live,link,connector:'Unknown',connectorAt:null,session:false,canStop:false,uncertain:true}
+  await poll()
+  const panel=node('link'),body=node('link-body')
+  assert.match(text(body.html),/TCP connections 42.*TLS handshakes —.*OCPP connections —/s)
+  assert.match(body.html,/Connector status message.*StopTransaction message.*StartTransaction message/s)
+  assert.doesNotMatch(body.html,/PRIVATE|constructor|__proto__|TCP connection received|timed out|closed|upgrade|<button|data-action/)
+  assert.match(checks(),/Home Start and Stop are unavailable/)
+  assert.doesNotMatch(checks(),/Session confirmed|Start available|Stop available/)
+  for(const bad of [null,{...link,since:now+1},{...link,counts:null},{...link,events:unsafe}]){
+    current.live.link=bad
+    await poll()
+    assert.equal(panel.hidden,true)
+    assert.equal(body.html,'')
+  }
+  current.live.link=link
+  await poll()
+  assert.equal(panel.hidden,false)
+  advance(15001)
+  fire(15001)
+  assert.equal(panel.hidden,true)
+  assert.equal(body.html,'')
+})
+
 test('Checks and Live monitoring describe each Home On path without offering commands',async()=>{
-  const {click,poll,current,calls,node}=await modal()
+  const {click,poll,current,calls,node,checks}=await modal()
   Object.assign(current.live,{connector:'SuspendedEVSE',connectorAt:now-4000,session:false,
     canStart:true,canStop:false,uncertain:true,displayStopped:true,sessionMismatch:true})
   for(const screen of ['step-4','monitor']){
     current.live.resume='new'
     await click(screen)
-    const body=()=>node(screen==='monitor'?'meter-body':'view').html
+    const body=()=>screen==='monitor'?node('meter-body').html:checks()
     function check(markup){
       assert.match(markup,/Start available in Home · Stop unavailable/)
       assert.match(markup,/On in Home/)
@@ -195,6 +487,48 @@ test('Checks and Live monitoring describe each Home On path without offering com
     assert.doesNotMatch(body(),/Start available|On in Home/)
     assert.match(body(),/Start, Stop and live readings are unavailable/)
   }
+  assert.ok(calls.every(c=>c.path==='/state'))
+})
+
+test('Live connector readings expire independently, retain command warnings and never grant controls',async()=>{
+  const {click,poll,current,node,checks,advance,fire,calls}=await modal()
+  current.live={...connectorOnly,connectorMeter:{...connectorOnly.connectorMeter,at:now-29000}}
+  await click('step-4')
+  assert.match(checks(),/Start and Stop are unavailable/)
+  assert.doesNotMatch(checks(),/live readings are unavailable/)
+  await click('monitor')
+  const page=node('view').html
+  assert.match(page,/>Connector only</)
+  assert.match(page,/No confirmed session · Stop unavailable/)
+  assert.match(page,/Check power in the car/)
+  assert.doesNotMatch(page,/live readings are unavailable|Session confirmed|Session recovered|Start available|Stop available|data-action="(start|stop|meter-enable|meter-restore)"/)
+  advance(1000)
+  fire(1000)
+  const body=()=>node('meter-body').html
+  assert.match(body(),/>Stale</)
+  assert.match(body(),/Readings expire after 30 seconds/)
+  assert.equal(meterValues(body()).match(/—/g)?.length,6)
+  current.live.connectorMeter=null
+  await poll()
+  assert.match(body(),/>Stale</)
+  assert.equal(meterValues(body()).match(/—/g)?.length,6)
+  current.live={...live,meter:null}
+  await poll()
+  assert.match(body(),/>No readings</)
+  assert.doesNotMatch(body(),/>Stale<|Connector only/)
+  current.live={...connectorOnly,unconfirmed:'stop'}
+  await poll()
+  assert.match(body(),/Stop was not confirmed.*vehicle/)
+  assert.match(body(),/>Connector only</)
+  current.live={...connectorOnly,canStart:true,resume:'new'}
+  await poll()
+  assert.match(body(),/Start available in Home · Stop unavailable/)
+  assert.match(body(),/On in Home requests a new session only/)
+  assert.match(body(),/>Connector only</)
+  current.live={...connectorOnly,error:'disconnected'}
+  await poll()
+  assert.match(body(),/>Offline</)
+  assert.equal(meterValues(body()).match(/—/g)?.length,6)
   assert.ok(calls.every(c=>c.path==='/state'))
 })
 
@@ -238,7 +572,7 @@ test('Checks and Live monitoring distinguish a connected charger from an unmatch
   assert.match(node('view').html,/>Faulted</)
   current.live={...unmatched,at:now-15001}
   await poll()
-  assert.equal(node('connection').textContent,'Offline')
+  assert.equal(node('connection').textContent,'No update')
   assert.match(node('meter-body').html,/Session status unknown/)
   assert.doesNotMatch(node('meter-body').html,/meter report to a known session/)
   current.live={...live,recovered:true}
@@ -247,6 +581,245 @@ test('Checks and Live monitoring distinguish a connected charger from an unmatch
   assert.match(meterValues(node('meter-body').html),/7 kW/)
   assert.doesNotMatch(node('meter-body').html,/meter report to a known session/)
   assert.ok(calls.every(m=>m.path==='/state'))
+})
+
+const quiet={...live,connector:'Unknown',connectorAt:null,recognized:true,
+  session:false,uncertain:true,canStop:false,canStart:false,monitoring:false,meter:null,
+  reporting:{state:'unverified',busy:false},
+  reconnect:{status:'rejected',meter:'rejected',phase:'quiet'}}
+
+const byMeter={...live,connector:'Unknown',connectorAt:null,canStart:false,recovered:true,
+  meterBacked:true,meterAt:now-16000}
+
+test('Checks and Live show the last confirmed Home Stop without claiming a connector status or zero power',async()=>{
+  for(const screen of ['step-4','monitor']){
+    const {current,node,click,poll,checks,advance,fire,calls}=await modal()
+    const closed={...live,session:false,canStop:false,canStart:false,connector:'Unknown',
+      connectorAt:null,meter:null,stopDisplay:true,stopDisplayUntil:now+3000}
+    current.live={...closed,pending:true,stopDisplayUntil:undefined}
+    await click(screen)
+    assert.match(node('view').html,/Request pending/)
+    assert.doesNotMatch(node('view').html,/Home Stop confirmed/)
+    const body=()=>screen==='monitor'?node('meter-body').html:checks()
+    current.live={...closed,reconnect:quiet.reconnect}
+    await poll()
+    assert.match(body(),/Home Stop confirmed/)
+    assert.match(body(),/Waiting for a fresh connector report/)
+    assert.match(body(),/>Unknown</)
+    assert.match(body(),/Home Start and Stop are unavailable/)
+    assert.doesNotMatch(body(),/Session status unknown|declined all three|Session recovered|Start available|Stop available|data-action="(start|stop)"/)
+    if(screen==='monitor')assert.equal(meterValues(body()).match(/—/g)?.length,6)
+    advance(2000)
+    current.live={...closed,at:now+2000}
+    await poll()
+    assert.match(body(),/Home Stop confirmed/)
+    advance(1000)
+    fire(1000)
+    assert.match(body(),/Session status unknown/)
+    assert.doesNotMatch(body(),/Home Stop confirmed/)
+    for(const patch of [{pending:true},{uncertain:true},{unconfirmed:'stop'},{session:true},{canStart:true},
+      {canStop:true},{authenticated:false},{identified:false},{error:'disconnected'},{connectorAt:now},
+      {stopDisplayUntil:'PRIVATE'},{stopDisplayUntil:now+91000},{stopDisplay:false}]){
+      current.live={...closed,stopDisplayUntil:now+6000,...patch}
+      await poll()
+      assert.doesNotMatch(body(),/Home Stop confirmed|PRIVATE/)
+      if(patch.unconfirmed)assert.match(body(),/Stop was not confirmed/)
+    }
+    current.live={...live}
+    await poll()
+    assert.match(body(),/Session confirmed · Stop available/)
+    assert.ok(calls.every(c=>c.path==='/state'))
+  }
+})
+
+test('A verified meter session supports Stop without inventing a connector status or a power reading',async()=>{
+  for(const screen of ['step-4','monitor']){
+    const {current,node,click,poll,calls,checks}=await modal()
+    current.live={...byMeter,reconnect:quiet.reconnect}
+    await click(screen)
+    const body=()=>screen==='monitor'?node('meter-body').html:checks()
+    const initial=node('view').html
+    assert.match(initial,/Session confirmed by meter reports · Stop available/)
+    assert.match(initial,/Connector status unknown.*Meter report 16 s ago/)
+    assert.match(initial,/>Unknown</)
+    assert.doesNotMatch(initial,/declined all three|Home Start and Stop are unavailable|Start available|Charger reports charging|Paused by|>Charging<|data-action="(start|stop|meter-enable|meter-restore)"/)
+    if(screen==='monitor')assert.match(meterValues(initial),/Power7 kW/)
+    current.live={...byMeter,pending:true,canStop:false}
+    await poll()
+    assert.match(body(),/Session confirmed by meter reports · Request pending/)
+    assert.doesNotMatch(body(),/Stop available|Start available/)
+    current.live={...byMeter,monitoring:false,meter:null}
+    await poll()
+    assert.match(body(),/Session confirmed by meter reports · Stop available/)
+    if(screen==='monitor'){
+      assert.match(body(),/>Monitoring off</)
+      assert.equal(meterValues(body()).match(/—/g)?.length,6)
+    }
+    current.live={...byMeter,unconfirmed:'stop'}
+    await poll()
+    assert.match(body(),/Stop was not confirmed.*vehicle/)
+    current.live={...live,recovered:true}
+    await poll()
+    assert.match(body(),/Session recovered · Stop available/)
+    assert.doesNotMatch(body(),/confirmed by meter reports|Connector status unknown/)
+    assert.ok(calls.every(c=>c.path==='/state'))
+  }
+})
+
+test('Meter evidence expires separately from measurement and heartbeat freshness in Checks and Live',async()=>{
+  for(const screen of ['step-4','monitor']){
+    const {current,node,click,poll,checks,advance,fire}=await modal()
+    current.live={...byMeter,meterAt:now-44000}
+    await click(screen)
+    assert.match(node('view').html,/Session confirmed by meter reports · Stop available/)
+    advance(1000)
+    fire(1000)
+    const body=()=>screen==='monitor'?node('meter-body').html:checks()
+    const withdrawn=()=>{
+      assert.doesNotMatch(body(),/Session confirmed|Session recovered|Stop available|Start available|PRIVATE|7 kW/)
+      if(screen==='monitor')assert.equal(meterValues(body()).match(/—/g)?.length,6)
+    }
+    withdrawn()
+    for(const patch of [{meterAt:'PRIVATE'},{meterAt:now+1},{meterBacked:'true'},{meterAt:now-44000},
+      {meterBacked:false},{recovered:false},{session:false},{canStart:true},{connectorAt:now},
+      {uncertain:true},{identified:false},{authenticated:false},{listening:false},{error:'disconnected'}]){
+      current.live={...byMeter,...patch}
+      await poll()
+      withdrawn()
+    }
+    current.live={...byMeter,meter:{...meter,at:now-44000}}
+    await poll()
+    assert.match(body(),/Session confirmed by meter reports · Stop available/)
+    if(screen==='monitor'){
+      assert.match(body(),/>Stale</)
+      assert.equal(meterValues(body()).match(/—/g)?.length,6)
+    }
+  }
+})
+
+test('Checks and Live monitoring keep a connected charger distinct from a missing connector report',async()=>{
+  for(const screen of ['step-4','monitor']){
+    const {current,node,click,poll,calls,checks}=await modal()
+    current.live=structuredClone(quiet)
+    await click(screen)
+    const body=()=>screen==='monitor'?node('meter-body').html??node('view').html:checks()
+    function unavailable(){
+      assert.equal(node('connection').textContent,'Connected')
+      assert.match(body(),/Session status unknown/)
+      assert.match(body(),/Home Start and Stop are unavailable/)
+      assert.match(body(),/Check power in the vehicle.*stop if needed/)
+      assert.doesNotMatch(body(),/PRIVATE|>Offline<|>Monitoring off<|Start available|Stop available|data-action="(start|stop|meter-enable|meter-restore)"/)
+    }
+    unavailable()
+    assert.match(body(),/declined all three status requests and the meter check/)
+    assert.match(body(),/paus.*heartbeat/)
+    if(screen==='monitor'){
+      assert.match(body(),/>Unverified</)
+      assert.match(body(),/reporting settings have not been verified/)
+      assert.equal(meterValues(body()).match(/—/g)?.length,6)
+    }else{
+      for(const label of ['Listening','Connected','Recognized','Unknown'])assert.ok(body().includes('>'+label+'<'))
+    }
+    current.live.reconnect={status:'rejected',meter:'<em>PRIVATE</em>',phase:'checking',heartbeat:'true'}
+    await poll()
+    unavailable()
+    assert.match(body(),/declined all three status requests\./)
+    assert.match(body(),/checking again/)
+    assert.doesNotMatch(body(),/meter check|heartbeat/i)
+    current.live.reconnect.heartbeat=true
+    await poll()
+    unavailable()
+    assert.match(body(),/heartbeat.*connection/i)
+    if(screen==='monitor'){
+      for(const state of ['timeout','failed','unsupported','conflict']){
+        current.live.reporting={state,busy:false,canRestore:true}
+        await poll()
+        unavailable()
+        assert.match(body(),/>Unverified</)
+        for(const section of [body(),node('meter-settings').html]){
+          assert.match(section,/Reporting settings could not be confirmed/)
+          assert.doesNotMatch(section,/may have applied|rejected a reporting change/)
+        }
+        assert.equal(meterValues(body()).match(/—/g)?.length,6)
+      }
+      current.live.reporting={state:'enabled',busy:false,canRestore:true}
+      await poll()
+      unavailable()
+      assert.match(body(),/>Waiting for status</)
+      assert.match(body(),/Reporting settings confirmed/)
+      assert.equal(meterValues(body()).match(/—/g)?.length,6)
+    }
+    current.live.reconnect={status:'PRIVATE',meter:'rejected',phase:'quiet',heartbeat:true}
+    await poll()
+    unavailable()
+    assert.match(body(),/fresh connector report/)
+    assert.doesNotMatch(body(),/declined|meter check|heartbeat/i)
+    current.live={...quiet,unconfirmed:'stop'}
+    await poll()
+    assert.match(body(),/Stop was not confirmed.*vehicle/)
+    assert.doesNotMatch(body(),/declined all three/)
+    current.live={...live,reconnect:quiet.reconnect,recovered:true}
+    await poll()
+    assert.match(body(),/Session recovered · Stop available/)
+    assert.doesNotMatch(body(),/declined all three|heartbeat|Start and Stop are unavailable/)
+    assert.ok(calls.every(m=>m.path==='/state'))
+  }
+})
+
+test('An expired or missing bridge report clears old refusal details and does not diagnose a disconnection',async()=>{
+  for(const screen of ['step-4','monitor']){
+    const {current,node,click,advance,fire,poll}=await modal()
+    current.live=structuredClone(quiet)
+    await click(screen)
+    advance(15001)
+    fire(15001)
+    const empty=()=>{
+      assert.equal(node('connection').textContent,'No update')
+      assert.doesNotMatch(node('connection').className,/\bok\b/)
+      const body=node(screen==='monitor'?'meter-body':'check-status').html
+      assert.doesNotMatch(body,/declined all three|>Offline<|>Connected<|>Recognized<|>Listening</)
+      assert.match(body,/Session status unknown/)
+    }
+    empty()
+    current.live=null
+    await poll()
+    empty()
+    current.live={...quiet,at:now+15001,identified:false}
+    await poll()
+    assert.equal(node('connection').textContent,'Waiting')
+    advance(15001)
+    fire(15001)
+    empty()
+  }
+})
+
+test('A non-polling tab expires its green connection badge without making another request',async()=>{
+  const {click,advance,fire,calls,node}=await modal()
+  await click('step-0')
+  assert.equal(node('connection').textContent,'Connected')
+  const before=calls.length
+  advance(15001)
+  fire(15001)
+  assert.doesNotMatch(node('connection').className,/\bok\b/)
+  assert.equal(node('connection').textContent,'Setup saved')
+  assert.equal(calls.length,before)
+})
+
+test('Connector expiry alone withdraws power and Home control while the bridge report is current',async()=>{
+  for(const screen of ['step-4','monitor']){
+    const {click,current,node,checks,advance,fire}=await modal()
+    current.live={...live,connectorAt:now-119000,reconnect:quiet.reconnect}
+    await click(screen)
+    assert.match(node('view').html,/Session confirmed · Stop available/)
+    advance(1000)
+    fire(1000)
+    assert.equal(node('connection').textContent,'Connected')
+    const html=screen==='monitor'?node('meter-body').html:checks()
+    assert.match(html,/Session status unknown/)
+    assert.match(html,/Home Start and Stop are unavailable/)
+    assert.doesNotMatch(html,/Stop available|Session confirmed|declined all three|7 kW|>Fresh</)
+    if(screen==='monitor')assert.equal(meterValues(html).match(/—/g)?.length,6)
+  }
 })
 
 test('Demo, refresh and polling never send consent. Reconnecting clears approval before either request',async()=>{
