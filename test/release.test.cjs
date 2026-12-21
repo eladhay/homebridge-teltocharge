@@ -3,9 +3,9 @@ const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {distribution,checkReleaseFiles}=require('../tools/distribution.cjs')
 const current=require('../package.json')
-const preview={...current,version:'0.2.2-preview.2',private:true}
+const preview={...current,version:'0.3.0-preview.2',private:true}
 delete preview.publishConfig
-const release={...preview,version:'0.2.2',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
+const release={...preview,version:'0.3.0',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
 delete release.private
 
 test('Release checks catch owner-only bundled files even when the builder can load them',()=>{
@@ -20,7 +20,8 @@ test('Preview archives stay private and require an explicit reviewed version tra
   assert.equal(distribution(preview),'preview')
   assert.equal(distribution(release),'release')
   assert.equal(distribution(current),'release')
-  for (const version of ['0.2.0','0.2.1','0.2.3','0.2.1-preview.13']) assert.throws(()=>distribution({...release,version}))
+  for (const version of ['0.2.0','0.2.1','0.2.2','0.2.3','0.2.1-preview.13']) assert.throws(()=>distribution({...release,version}))
+  assert.throws(()=>distribution({...preview,version:'0.2.2-preview.1'}))
   for(const manifest of [{...preview,private:false},{...preview,private:undefined},{...preview,version:'0.1.0'},
     {...preview,publishConfig:release.publishConfig},{...release,version:'0.1.0'},
     {...release,version:'0.1.2'},{...release,version:'0.1.0-beta'},
@@ -30,7 +31,7 @@ test('Preview archives stay private and require an explicit reviewed version tra
 })
 test('Both builds require the intended repo, Homebridge discovery metadata and no lifecycle hooks',()=>{
   for (const valid of [release,preview]) {
-    for (const change of [{name:'other'},{keywords:['homebridge-plugin']},{keywords:['supports-hap']},{keywords:['homebridge-plugin','supports-hap']},
+    for (const change of [{name:'other'},{displayName:'other'},{keywords:['homebridge-plugin']},{keywords:['supports-hap']},{keywords:['homebridge-plugin','supports-hap']},
       {repository:{url:'https://example.invalid/'}},{license:'UNLICENSED'},{main:'different.js'},
       {scripts:{...valid.scripts,prepare:'other'}},{scripts:{...valid.scripts,postinstall:'other'}}])
       assert.throws(()=>distribution({...valid,...change}))

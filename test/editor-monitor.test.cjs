@@ -217,6 +217,27 @@ async function modal(patch={}){
     host,document:page.document,advance:ms=>{time+=ms}}
 }
 
+test('Generic operator pages escape private labels and omit native or reporting writes',async()=>{
+  const {click,node,current,calls,poll}=await modal({chargerProfile:'ocpp16j',vendor:'Sample & Co',
+    model:'<img src=x>',url:'wss://192.168.42.15:9443/ocpp/',identity:'Example'})
+  const markup=()=>node('view').html
+  assert.match(markup(),/Sample &amp; Co/)
+  assert.doesNotMatch(markup(),/<img src=x>|tc-offline|Default ID/)
+  await click('step-3')
+  assert.match(markup(),/ocpp\/Example/)
+  assert.doesNotMatch(markup(),/ExampleExample|Teltonika/)
+  await click('step-5')
+  assert.match(markup(),/only sessions started from Home/)
+  assert.doesNotMatch(markup(),/tc-card|tc-waiting|native-|Default ID/)
+  await click('monitor')
+  assert.doesNotMatch(markup(),/tc-meter-enable|tc-meter-restore|tc-reporting/)
+  current.live.monitoring=true
+  current.live.meter={at:now,powerW:3100}
+  await poll()
+  assert.match(meterValues(node('meter-body').html),/Power3\.1 kW/)
+  assert.ok(calls.every(c=>c.path==='/state'))
+})
+
 test('Checks distinguish a recognized secure profile from a verified boot and drop invalid recognition',async t=>{
   const {readCommission}=require(join(root,'lib','commission.js'))
   const {mkdtempSync,rmdirSync}=require('node:fs')

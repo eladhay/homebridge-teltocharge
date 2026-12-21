@@ -1,5 +1,15 @@
 # Changes
 
+## 0.3.0
+
+- Look for **TeltoCharge – OCPP EV Charger** in Homebridge. The package name, platform alias, EVC121 settings and existing outlet identities remain unchanged.
+- A new setup can opt into [experimental single-connector OCPP 1.6J](docs/GENERIC.md). Inspection verifies a station over WSS before an administrator can grant Home control.
+- **Will my charger work?** guides new generic owners through five compatibility questions before entering station details. EVC121 owners and saved profiles skip the questions.
+- The secure sign-in question checks certificate and address requirements and lets generic stations use a **Text** or **Hex** password. Existing generic credentials keep Text. Renewal and rollback preserve the selected format with its credentials.
+- The [charger guide](docs/GENERIC.md) compares regional models and identifies which capabilities still need confirmation.
+- HomeKit and optional Matter share one manually requested session. Supported meter reports are read passively. The generic profile has no card-free mode or charger configuration writes.
+- Generic testing uses simulated chargers only. Keep the existing profile on an EVC121.
+
 ## 0.2.2
 
 ### Reconnect and recover control

@@ -18,12 +18,13 @@ const allow = [
   'package.json', 'config.schema.json', 'index.js', 'README.md', 'LICENSE', 'demo/TeltoCharge.html',
   'lib/server.js','lib/monitor.js','lib/meters.js','lib/measurements.js','lib/matter.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
   'lib/diagnostics.js','lib/logging.js','lib/paused.js','lib/hoobs.js','tools/hoobs-setup.cjs','docs/HOOBS.md',
-  'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js','lib/import-registration.js',
+  'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js','lib/import-registration.js','lib/profile.js',
   'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
   'homebridge-ui/public/editor.js',
-  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs','monitor','monitor-mobile','reconnect']
+  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs','monitor','monitor-mobile','reconnect',
+    'generic','generic-wizard','generic-format','generic-result','generic-connection','generic-monitor']
     .map(s=>'docs/images/setup-'+s+'.png'),
-  'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md','docs/MONITORING.md',
+  'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md','docs/MONITORING.md','docs/GENERIC.md',
   'docs/images/preview.png','docs/images/charging.png'
 ]
 const wsFiles = [
@@ -103,6 +104,7 @@ function verify(tmp) {
     'test/audit-telemetry.test.cjs','test/station-binding.test.cjs','test/import-registration.test.cjs','test/one-charger.test.cjs',
     'test/native-permit-fresh.test.cjs','test/late-preparing.test.cjs',
     'test/decline-order.test.cjs','test/post-charge.test.cjs','test/post-charge-wire.test.cjs','test/live-reference.test.cjs','test/saved-reference.test.cjs',
+    'test/generic-setup.test.cjs','test/generic-wire.test.cjs','test/generic-editor.test.cjs','test/generic-accessory.test.cjs',
     'test/paused-wire.test.cjs','test/history.test.cjs','test/refresh-home.test.cjs','test/stop-display.test.cjs']) {
     assert.ok(packedTests.includes(name),name+' missing or no longer exercises the installed package')
   }

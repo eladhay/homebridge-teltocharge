@@ -62,6 +62,16 @@
 #tc-note{margin:0 0 15px;color:var(--green);background:var(--mint)}
 #tc-note.issue{background:var(--rose);color:var(--bad)}
 #tc .notice{background:var(--pale);color:var(--blue)}
+#tc-compatibility .unsupported{background:var(--rose);color:var(--bad)}
+#tc-compatibility .answers{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8px;margin-top:18px}
+#tc-compatibility .answers.formats{grid-template-columns:repeat(2,minmax(0,1fr))}
+#tc-compatibility .formats small{margin-top:2px;font-weight:450}
+#tc-compatibility .answers button{padding:9px 4px;min-height:44px}
+#tc-compatibility .answers button[aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:var(--pale)}
+#tc-compatibility .box h3,#tc-compatibility .note h3{font-size:18px;margin:0 0 8px}
+#tc-compatibility details{font-size:14px;border:0;padding:0}
+#tc-compatibility details p{color:var(--muted)}
+#tc-compatibility :is(h3,button){scroll-margin-block:16px}
 #tc label{display:block;font-size:14px;font-weight:635;margin:13px 0 0;cursor:pointer;color:var(--ink)}
 #tc label small{margin-top:4px;font-weight:400}
 #tc input:not([type=checkbox]),#tc select{display:block;width:100%;height:42px;margin:5px 0 0;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:9px;font-weight:450;font-size:16px;min-width:0}

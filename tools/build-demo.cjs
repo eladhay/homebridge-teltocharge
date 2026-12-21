@@ -7,7 +7,7 @@ function bundle(filename) {
   return '(()=>{const module={exports:{}};\n'+source('lib/'+filename+'.js')+'\nreturn module.exports})()'
 }
 const code="const modules=Object.create(null);\nconst require=name=>modules[name];\n"+
-  ['measurements','station'].map(name=>"modules['./"+name+"']="+bundle(name)+";\n").join('')+
+  ['measurements','profile','station'].map(name=>"modules['./"+name+"']="+bundle(name)+";\n").join('')+
   "const {simulate}="+bundle('simulator')+";"
 const html=source('demo/template.html').replace('/* CORE */',()=>code)
 if (process.argv.includes('--check')) {

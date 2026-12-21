@@ -1,6 +1,7 @@
 'use strict'
 ;(()=>{
   const steps=['Start','Bridge','Security','Phone','Checks','Access','Home']
+  const generic=profile=>profile?.chargerProfile==='ocpp16j'
   const html=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
   const failure=code=>{throw Error(code)}
   function blocks(data) {
@@ -116,7 +117,7 @@
   const pauseLabel=connector=>connector==='SuspendedEV'?'Paused by the car':connector==='SuspendedEVSE'?'Paused by the charger':''
   function canResume(s){
     const l=s.live
-    return s.configured===true&&s.child===true&&s.aligned===true&&s.mode==='manual'&&s.hostMode==='manual'&&
+    return !generic(s)&&s.configured===true&&s.child===true&&s.aligned===true&&s.mode==='manual'&&s.hostMode==='manual'&&
       currentConnector(l)==='SuspendedEVSE'&&l.sessionMismatch===true&&l.displayStopped===true&&
       l.uncertain===true&&l.pending===false&&l.session===false&&l.canStart===true&&l.canStop===false&&
       ['new','matched'].includes(l.resume)
@@ -187,14 +188,14 @@
     const kilo=(unit==='W'||unit==='Wh')&&Math.abs(value)>=1000
     return `${format.format(kilo?value/1000:value)} <span>${kilo?'k':''}${unit}</span>`
   }
-  function meterSnapshot(l,now=Date.now(),expiredAt=null){
+  function meterSnapshot(l,now=Date.now(),expiredAt=null,passive=false){
     const online=available(l,now)
     const active=online&&l.monitoring===true
     const session=active&&l.session===true&&!l.uncertain&&
-      (activeConnectors.includes(currentConnector(l,now))||meterSession(l,now))
-    const connector=connectorSample(l,now)
+      (activeConnectors.includes(currentConnector(l,now))||(!passive&&meterSession(l,now)))
+    const connector=passive?null:connectorSample(l,now)
     const source=session?l.meter:connector
-    const at=source?.at??(session||connectorOnly(l,now)?expiredAt:null)
+    const at=source?.at??(session||(!passive&&connectorOnly(l,now))?expiredAt:null)
     const dated=Number.isSafeInteger(at)&&at>0&&at<=now
     const lifetime=session?meterLifetime:connectorMeterLifetime
     const stale=dated&&now-at>=lifetime
@@ -211,9 +212,9 @@
       const rows=byPhase.map(p=>`<dd class="phase"><span>${p}</span><b>${reading(sample.phases[p][key],unit)}</b></dd>`)
       return `<div><dt>${label}</dt>${main}${rows.join('')}</div>`
     })
-    const busy=online&&l.reporting?.busy===true
-    const missing=online&&!active&&currentConnector(l,now)==='Unknown'&&!meterSession(l,now)
-    const unverified=online&&!active&&(meterCheckNotice(l)||
+    const busy=online&&!passive&&l.reporting?.busy===true
+    const missing=online&&!passive&&!active&&currentConnector(l,now)==='Unknown'&&!meterSession(l,now)
+    const unverified=online&&!passive&&!active&&(meterCheckNotice(l)||
       (l.reporting?.state==='unverified'&&reportingText.unverified))
     const waiting=missing&&l.reporting?.state==='enabled'
     const state=!online?connectionIssue(l,now):busy&&!active?'Pending':unverified?'Unverified':waiting?'Waiting for status':!active?'Monitoring off':stale?'Stale':!hasData?'No readings':connector?'Connector only':paused?'Paused':'Fresh'
@@ -221,9 +222,9 @@
     const detail=!online?'No recent verified connection. Check the car directly.':
       busy&&!active?'Waiting for the charger to confirm its reporting settings.':
       unverified?unverified:waiting?'Reporting settings confirmed. Waiting for a current connector report.':
-      !active?'Open Reporting settings below to review live monitoring.':
+      !active?(passive?'Readings need Home control and a confirmed session.':'Open Reporting settings below to review live monitoring.'):
       stale?`Last sample ${stamp}. Readings expire after ${lifetime/1000} seconds.`:
-      !session&&!connector?'Waiting for verified readings from the connector or a confirmed session.':
+      !session&&!connector?(passive?'Waiting for a confirmed session.':'Waiting for verified readings from the connector or a confirmed session.'):
       !hasData?(stamp?`No supported values in the sample at ${stamp}.`:'Waiting for a meter sample. The charger may report only during a session.'):
       `Sampled ${stamp} · ${Math.ceil((now-at)/1000)} s ago`+
       (connector?'. These readings do not confirm a session or enable Home controls.':'')
@@ -250,6 +251,7 @@
     failed:'Reporting could not be confirmed. Check the charger and the child bridge logs.'
   }
   function meterAccess(s,now=Date.now()){
+    if(generic(s))return {reason:'This profile accepts readings already sent by the charger and leaves its settings unchanged.'}
     const l=s.live,r=l?.reporting
     if(!s.configured||!s.aligned||!s.child||s.mode!=='manual'||s.hostMode!=='manual')
       return {reason:'Finish setup and enable Home control on the dedicated child before changing reporting.'}
@@ -275,25 +277,26 @@
     const warning=commandWarning(l)
     if(warning)return warning
     if(l.error)return ({
-      tls:'TLS failed. Check Level 2, the selected root, the IP in the URL and the date on both devices.',
-      credentials:'Sign-in failed. Check the URL ending, case-sensitive identity and 40 hex characters.',
-      identity:'The charger did not match the saved serial or supported model. Check Device Info and correct the binding in Bridge.',
+      tls:generic(s)?'TLS failed. Check the trusted root, IP address, WSS support and clocks on both devices.':'TLS failed. Check Level 2, the selected root, the IP in the URL and the date on both devices.',
+      credentials:generic(s)?'Sign-in failed. Check the full URL and identity. '+passwordHint(s.passwordFormat):'Sign-in failed. Check the URL ending, case-sensitive identity and 40 hex characters.',
+      identity:generic(s)?'Charger identity mismatch. Check the exact BootNotification vendor, model and serial number in Bridge.':'The charger did not match the saved serial or supported model. Check Device Info and correct the binding in Bridge.',
       port:'The listener could not start. Check whether the selected address and port are available.',
       disconnected:'The charger disconnected. Check Wi-Fi, OCPP and the address before trying another command.',
       stopped:'The child bridge stopped. Check its logs before starting it again.'
     })[l.error]
-    if(!l.authenticated)return 'Waiting for TeltoCharge. Complete Save & Connect in the phone app. Check that the charger and server share a subnet.'
-    if(!l.identified)return 'Connected. Waiting for a matching charger model and serial number. Upgrading an older installation? See the registration steps in the installation guide.'+
+    if(!l.authenticated)return generic(s)?'Waiting for the charger. Check its OCPP settings and confirm both devices share a subnet.':'Waiting for TeltoCharge. Complete Save & Connect in the phone app. Check that the charger and server share a subnet.'
+    if(!l.identified)return (generic(s)?'Connected. Waiting for BootNotification with the expected vendor, model and serial number.':
+      'Connected. Waiting for a matching charger model and serial number. Upgrading an older installation? See the registration steps in the installation guide.')+
       (s.mode==='manual'?' Charging can begin during reconnection. Check power in the vehicle and use its controls to stop if needed.':'')
     if(l.pending)return 'Waiting for the charger to confirm the last action. Avoid another tap. Check the car directly.'
-    if(l.native.rebootRequired)return 'Card-free authorization is blocked. Review the pending change in Access before relying on this charger.'
-    if(s.nativeNoAuth && l.native.state==='failed')return 'Unable to read card-free mode. Start is blocked. '+
+    if(!generic(s)&&l.native?.rebootRequired)return 'Card-free authorization is blocked. Review the pending change in Access before relying on this charger.'
+    if(!generic(s)&&s.nativeNoAuth && l.native.state==='failed')return 'Unable to read card-free mode. Start is blocked. '+
       (l.canStop?'Stop is available.':'Stop is unavailable. Use the car to stop if needed.')+' Reconnect for a new check.'
-    if(s.nativeNoAuth && ['checking','writing','verifying'].includes(l.native.state))return 'Checking the card-free setting. Wait for the verified result before continuing.'
+    if(!generic(s)&&s.nativeNoAuth && ['checking','writing','verifying'].includes(l.native.state))return 'Checking the card-free setting. Wait for the verified result before continuing.'
     if(meterSession(l))return ''
     if(l.connector==='Unknown'||(s.mode==='manual'&&available(l,Date.now())&&currentConnector(l)==='Unknown'))
       return connectorAdvice(s)||'No fresh connector report yet.'
-    if(['Faulted','Unavailable','Reserved'].includes(l.connector))return 'The connector is unavailable. Check the Teltonika app and resolve the condition before testing.'
+    if(['Faulted','Unavailable','Reserved'].includes(l.connector))return generic(s)?'The connector is unavailable. Check the charger and resolve the condition before testing.':'The connector is unavailable. Check the Teltonika app and resolve the condition before testing.'
     if(s.mode==='manual' && l.session && !l.canStop)return 'Stop is unavailable for this session. Use the vehicle controls to stop and confirm power has dropped.'
     if(l.uncertain || (l.connector==='Charging'&&!l.session&&s.mode==='manual'))
       return sessionAdvice(s)||'The session is uncertain. Use the car to stop if needed. The plugin will not guess a transaction ID.'
@@ -343,9 +346,62 @@
         failure('STALE')
     }
   }
+  // Answering these questions never probes the charger or grants permissions.
+  // Only the live station checks can establish identity and readiness.
+  const compatibilityQuestions=[
+    {
+      title:'One AC connector',
+      question:'Does your charger have one AC connector numbered 1?',
+      guide:'Look for one socket or attached cable. Check the connector number in the installer guide.',
+      reason:'This profile needs one AC charger reporting connector 1. Dual outlets, fleets and shared charging services are outside its scope.'
+    },
+    {
+      title:'Local OCPP server',
+      question:'Can you set your own OCPP 1.6J server address?',
+      guide:'Look for OCPP 1.6 JSON with a custom URL. Use Wi-Fi or Ethernet on the same private subnet as Homebridge.',
+      reason:'Confirm the charger can reach a fixed local IPv4 address using ocpp1.6. A cellular connection alone, a locked cloud service or OCPP 2.x alone cannot reach this listener. Keep the port private.'
+    },
+    {
+      title:'Secure sign-in',
+      password:true,
+      question:'Can it verify a local WSS server and sign in with HTTP Basic?',
+      guide:'It must trust a private root certificate (PEM), validate the server’s IPv4 address and use its charge point identity as the username. How does it send the password?',
+      reason:'Check the installer guide for private root import and IPv4 validation. DNS-only or client-certificate-only setups are unsupported. Text sends 40 literal characters. Hex decodes those same characters into 20 bytes. If the guide only says “password”, choose Not sure. Keep certificate checks enabled.'
+    },
+    {
+      title:'Identity and status',
+      question:'Does it report its identity and current connector status?',
+      guide:'Look for the exact vendor, model and serial in the startup report. Check for Available while unplugged and Preparing before a remote start.',
+      reason:'Check BootNotification in local diagnostics. The vendor and model can differ from the label on the charger. Connector 1 must send fresh StatusNotification reports, including timestamps after a reconnect without a new startup report.'
+    },
+    {
+      title:'Charging controls',
+      question:'Does it support remote Start and Stop, and can you stop from the car?',
+      guide:'Look for both commands under OCPP. This profile accepts starts from Home only. It cannot authorize a card or start automatically on plug-in.',
+      reason:'Check that StartTransaction returns the requested tag and StopTransaction uses the matching transaction ID. You also need a way to stop charging from the vehicle without Home.'
+    }
+  ]
+  const formatIndex=compatibilityQuestions.findIndex(q=>q.password)
+  const validFormat=value=>value==='text'||value==='hex'
+  const meetsRequirement=(index,value)=>index===formatIndex?validFormat(value):value==='yes'
+  // Older generic profiles always sent the password as text. New setups must
+  // choose a format explicitly before they can reach Security.
+  function formatLabel(value='text'){
+    if(!validFormat(value))failure('PROFILE')
+    return value==='hex'?'Hex':'Text'
+  }
+  const passwordHint=value=>formatLabel(value)+' · Enter all 40 characters. The charger '+
+    (value==='hex'?'decodes them into 20 bytes':'sends them as literal text')+' for HTTP Basic.'
+  function compatibility(answers) {
+    if(!Array.isArray(answers))return 'Needs verification'
+    if(compatibilityQuestions.some((_,i)=>answers[i]==='no'))return 'Currently unsupported'
+    return answers.length===compatibilityQuestions.length&&
+      compatibilityQuestions.every((_,i)=>Object.hasOwn(answers,i)&&meetsRequirement(i,answers[i]))
+      ?'Looks compatible':'Needs verification'
+  }
   if(typeof module!=='undefined'&&module.exports){
     module.exports={blocks,build,buildMatter,problem,ready,connectorLabel,sessionLine,meterSnapshot,meterAccess,
-      offlineDiagnostics,isHoobsEditor,saveReviewed}
+      offlineDiagnostics,isHoobsEditor,saveReviewed,compatibility,compatibilityQuestions}
     return
   }
 
@@ -357,6 +413,14 @@
   let s,original,name,screen=0,busy=false,staged=false,secret='',timer,refresh,expiry,sim='Waiting',polling=false,locked=false
   let expiredAt=null,settingsMarkup=''
   const draft={identity:'HomeCharger',address:'',port:'9443',serial:''}
+  const isOcpp=()=>generic(s.configured?s:draft)
+  // Separate from draft, which is eventually sent to the local setup worker.
+  const quiz={answers:[],index:0}
+  const needsCheck=()=>!s.configured&&isOcpp()&&
+    (quiz.index!==null||compatibility(quiz.answers)!=='Looks compatible')
+  const profileLabel='Generic OCPP 1.6J · Experimental'
+  const guide=()=>isOcpp()?'OCPP':'Phone'
+  const savedURL=()=>generic(s)?s.url+s.identity:s.url
   const err={
     HOST:'Open Plugin Config in Homebridge and check that the platform settings are valid.',
     LOGIN:'Enable Homebridge UI authentication before using the setup wizard.',
@@ -381,6 +445,8 @@
     PORT:'Use a whole port number from 1024 to 65535.',
     NAME:'Enter an accessory name between 1 and 48 characters.',
     IDENTITY:'Use 1–25 letters, digits, underscores or hyphens for the identity and serial number.',
+    LABEL:'Enter the exact vendor and model. Use 1–20 printable ASCII characters in each field, without leading or trailing spaces.',
+    PROFILE:'This action is unavailable for the selected charger profile. Review Bridge and reopen Plugin Config if the profile changed.',
     CERTIFICATE:'Certificate generation failed. Check that the Homebridge service can run OpenSSL or LibreSSL.',
     NEED_AVAILABLE:'Unplug the vehicle and wait for a fresh Available report with no pending session.',
     FRESH_STATUS:waitForStatus,
@@ -449,8 +515,8 @@
   function welcome() {
     return `<div class="hero"><div><div class="kicker">EV charging · Apple Home</div><h1>Charging in<br>Apple Home</h1>
     <p>Use one outlet to check, start or stop a session. Your car keeps its own schedule.</p></div>${art}</div>
-    <div class="pair"><div class="box"><div class="kicker">Real charger</div><h3>${s.configured?'Manage connection':'Set up TeltoCharge'}</h3>
-    <p>${s.configured?'Review your local connection, charging preferences and recovery options.':'Connect an EVC121 on your network. Have the app and device serial ready.'}</p>
+    <div class="pair"><div class="box"><div class="kicker">Real charger</div><h3>${s.configured?'Manage connection':'Set up a charger'}</h3>
+    <p>${s.configured?'Review your local connection, charging preferences and recovery options.':'Connect a Teltonika EVC121 or try the experimental OCPP 1.6J profile for another single-connector charger.'}</p>
     ${go(s.configured?4:1,s.configured?'View connection':'Start setup →','primary')}</div>
     <div class="box"><div class="kicker">No hardware</div><h3>Try a virtual car</h3><p>See how Home shows a waiting car, a charging session and a lost connection.</p>${button('demo','Try the demo')}</div></div>
     ${msg('Unplug the car and back up Homebridge before setup. Inspection can interrupt charging. Keep Homebridge running when you plug in the car.','attention')}`
@@ -471,16 +537,85 @@
       ${!s.configured?box('<h3>Try an outlet in Apple Home</h3><p class="hint">Save the demo and follow the child bridge instructions for a separate virtual outlet. It opens no OCPP listener.</p>'+actions(button('stage-demo','Stage demo outlet'))):''}
       ${actions(go(0,'Back'),go(s.configured?4:1,s.configured?'Check connection':'Set up a real charger','primary'))}`
   }
-  const identityFields=()=>input('identity','Charger point identity',draft.identity,'maxlength="25"')+
-    '<small>Choose a short name using letters, numbers, hyphens or underscores. The app must match it exactly.</small>'+
-    input('serial','Charger serial number',draft.serial,'type="password" maxlength="25"')+
-    '<small>Find it in Teltonika → Settings → Device Info. It stays on the server.</small>'
+  function identityFields(){
+    const other=isOcpp()
+    return (other?box(`<h3>Match the station’s BootNotification</h3>
+      <small>Copy the exact vendor, model and serial sent by the charger. Check its local diagnostics or installation guide. A missing serial prevents verification.</small>
+      <div class="pair">${input('vendor','Vendor',draft.vendor,'maxlength="20"')}${input('model','Model',draft.model,'maxlength="20"')}</div>
+      <small>Use 1–20 printable ASCII characters for each, matching case and spaces.</small>`,'panel'):'')+
+      input('identity',other?'Charge point identity':'Charger point identity',draft.identity,'maxlength="25"')+
+      (other?'<small>This is also the Basic username. Match the charger’s exact identity.</small>':
+        '<small>Choose a short name using letters, numbers, hyphens or underscores. The app must match it exactly.</small>')+
+      input('serial','Charger serial number',draft.serial,'type="password" maxlength="25"')+
+      (other?'<small>For identity and serial use 1–25 letters, digits, hyphens or underscores. The serial stays on the server.</small>':
+        '<small>Find it in Teltonika → Settings → Device Info. It stays on the server.</small>')
+  }
+  function profileChoice(){
+    return `<label>Charger profile<select id="tc-profile">
+      <option value="teltocharge" ${!isOcpp()?'selected':''}>Teltonika TeltoCharge EVC121</option>
+      <option value="ocpp16j" ${isOcpp()?'selected':''}>${profileLabel}</option>
+    </select></label>`
+  }
+  const alternate={no:'No',unsure:'Not sure'}
+  const choices=index=>index===formatIndex
+    ?{text:'Yes · Text<small>Sends 40 literal characters</small>',hex:'Yes · Hex<small>Decodes to 20 bytes</small>',...alternate}
+    :{yes:'Yes',...alternate}
+  function compatibilityPanel(){
+    const {answers,index}=quiz
+    const q=compatibilityQuestions[index]
+    if(q)return `<div class="box">
+      <div class="kicker" id="tc-compat-progress">Question ${index+1} of ${compatibilityQuestions.length} · ${q.title}</div>
+      <h3 id="tc-compat-question" aria-describedby="tc-compat-progress tc-compat-guide">${q.question}</h3>
+      <p class="hint" id="tc-compat-guide">${q.guide}</p>
+      <div class="answers${q.password?' formats':''}" role="group" aria-labelledby="tc-compat-question">${Object.entries(choices(index)).map(([key,label])=>
+        `<button type="button" data-action="compat-${key}" aria-pressed="${answers[index]===key}">${label}</button>`).join('')}</div>
+      <details><summary>What to look for</summary><p>${q.reason}</p></details>
+      </div>${actions(button('compat-back','Back'))}`
+    const result=compatibility(answers), pass=result==='Looks compatible', unsupported=result==='Currently unsupported'
+    const detail=pass?'Your answers match the requirements for inspection. The generic profile has only been tested with simulated chargers. Verify the connection in Checks before granting Home access.':
+      unsupported?'One or more requirements are missing. Keep your current charger settings.':'Check the items below in your installer guide or local diagnostics before changing your setup.'
+    return msg(`<h3 id="tc-compat-result" aria-describedby="tc-compat-detail">${result}</h3><p id="tc-compat-detail">${detail}</p>`,
+      pass?'ok':unsupported?'unsupported':'attention')+
+      (pass?box(`<h3>Before you continue</h3>
+        <p>${passwordHint(answers[formatIndex])}</p>
+        <p>Save your original server settings and keep the vehicle’s Stop control available. Switching servers can interrupt charging and affect the manufacturer’s app.</p>
+        <p>Live power is optional. After a reconnect, Home needs fresh status and a matching meter report to restore Stop for an open session.</p>`):
+        compatibilityQuestions.map((item,i)=>meetsRequirement(i,answers[i])?'':box(`<h3>${item.title} · ${answers[i]==='no'?'No':'Not sure'}</h3><p>${item.reason}</p>`)).join(''))+
+      actions(button('compat-back','Back'),button('compat-edit','Edit answers',pass?'':'primary'),
+        pass?button('compat-continue','Continue to setup →','primary'):'')
+  }
+  function answer(action){
+    if(locked||screen!==1||s.configured||!isOcpp()||$('profile')?.value!=='ocpp16j')failure('PROFILE')
+    const end=quiz.index===compatibilityQuestions.length
+    if(action==='edit'){
+      remember()
+      quiz.index=0
+    }else if(quiz.index===null)failure('PROFILE')
+    else if(action==='back'){
+      if(!quiz.index)return draw(0)
+      quiz.index--
+    }else if(action==='continue'){
+      if(!end||compatibility(quiz.answers)!=='Looks compatible')failure('PROFILE')
+      quiz.index=null
+    }else{
+      if(end||!Object.hasOwn(choices(quiz.index),action))failure('PROFILE')
+      quiz.answers[quiz.index]=action
+      quiz.index++
+    }
+    draw(1)
+  }
   function bridge(){
+    if(needsCheck())return `<section id="tc-compatibility">
+      ${heading('Will my charger work?','Use your installer guide. This check makes no changes. Only the password format is saved if you create credentials.')}
+      ${profileChoice()}${compatibilityPanel()}</section>`
     const options=s.addresses.map(ip=>`<option ${ip===draft.address?'selected':''}>${html(ip)}</option>`).join('')
     return heading('Choose your bridge','Use a stable address on the same private network as the charger. Prefer Ethernet when available.')+
+      (s.configured?(generic(s)?msg(profileLabel+' · '+html(s.vendor)+' · '+html(s.model)):''):profileChoice())+
+      (!s.configured&&isOcpp()?button('compat-edit','Edit answers','inline'):'')+
       input('name','Apple Home accessory name',name,'maxlength="48"')+
-      (s.configured?box(copy('saved-url',s.rootAvailable?'Secure OCPP address':'Bridge listener',s.rootAvailable?s.url:s.address+' · port '+s.port)+copy('saved-identity','Charger point identity',s.identity),'panel')+
-      (s.canCorrect?`<details><summary>Correct identity or serial number</summary>${identityFields()}${unplug()}${actions(button('correct','Save correction'))}</details>`:'')+
+      (s.configured?box(copy('saved-url',s.rootAvailable?'Secure OCPP address':'Bridge listener',s.rootAvailable?savedURL():s.address+' · port '+s.port)+
+        copy('saved-identity',generic(s)?'Charge point identity':'Charger point identity',s.identity),'panel')+
+      (s.canCorrect?`<details><summary>${generic(s)?'Correct station details':'Correct identity or serial number'}</summary>${identityFields()}${unplug()}${actions(button('correct','Save correction'))}</details>`:'')+
       msg('To move to another IP, see the recovery guide. The certificate is tied to the bridge address.')+
       actions(go(0,'Back'),button('stage-current','Stage settings'),go(2,'Security →','primary')):
       `<div class="pair"><label>Bridge IPv4 address<select id="tc-address"><option value="">Select a network</option>${options}</select></label>
@@ -490,18 +625,37 @@
       ${msg('Keep this port private. Avoid port forwarding. The charger connects to the bridge over Wi-Fi or Ethernet.')}
       ${actions(go(0,'Back'),button('network','Review security →','primary',!options))}`)
   }
-  const credentials=()=>secret?box(`<h3>Save this password now</h3><p>Store the 40 hex characters in a password manager before saving or closing this editor. The password clears after five minutes.</p>
+  const credentials=()=>secret?box(`<h3>Save this password now</h3><p>Store ${generic(s)?'all 40 characters':'the 40 hex characters'} in a password manager before saving or closing this editor. The password clears after five minutes.</p>
+    ${generic(s)?'<p>'+passwordHint(s.passwordFormat)+'</p>':''}
     <input readonly aria-label="One-time OCPP password" autocomplete="off" type="password" id="tc-secret" value="${html(secret)}">
     ${actions(button('reveal','Show password'),button('forget','Hide permanently'),button('copy-secret','Copy password','primary'))}`):''
+  function replacementFormat(){
+    const current=s.passwordFormat??'text'
+    return `<label>Password format for new credentials<select id="tc-password-format">
+      <option value="text" ${current==='text'?'selected':''}>Text · 40 literal characters</option>
+      <option value="hex" ${current==='hex'?'selected':''}>Hex · Decoded to 20 bytes</option>
+      </select></label>
+      <small>Change this only if the charger requires it.${s.canRollback?' Restoring the previous set also restores its '+formatLabel(s.previousPasswordFormat)+' format.':''}</small>`
+  }
   function security(){
     if(!s.configured&&!draft.serial)return heading('Prepare the secure connection','Choose the bridge and enter the charger details first.')+actions(go(1,'Enter bridge details','primary'))
+    if(!s.configured&&generic(draft))return heading('Secure the connection',profileLabel)+
+      box(copy('target','Full OCPP URL','wss://'+draft.address+':'+draft.port+'/ocpp/'+draft.identity)+
+        copy('identifier','HTTP Basic username',draft.identity)+
+        `<small>Expected station · ${html(draft.vendor)} · ${html(draft.model)}</small>
+        <p>${passwordHint(quiz.answers[formatIndex])}</p>`,'panel')+
+      msg('Pointing the charger at Homebridge can replace its current backend, interrupt charging and affect the manufacturer’s app. Inspection denies charging authorization.','attention')+
+      box(`<h3>What will be created</h3><p>Use an authenticated Homebridge UI over HTTPS or on the server itself. This creates private files immediately, including a new password and a local certificate. Only the public root goes on your charger.</p>
+        ${unplug()}${tick('backup','I have a current backup and recorded the original charger settings.')}
+        ${tick('experimental','I accept experimental support for a single connector. My charger may be incompatible. I can stop charging independently and restore my previous backend.')}`)+
+      actions(go(1,'Back'),button('provision','Create credentials','primary'))
     if(!s.configured)return heading('Secure the connection','Level 2 uses a local certificate and a dedicated password between your charger and Homebridge.')+
       box(copy('target','OCPP base URL','wss://'+draft.address+':'+draft.port+'/ocpp/')+copy('identifier','Charger point identity',draft.identity),'panel')+
       msg('Use an authenticated Homebridge UI over HTTPS or on the server itself. Keep all private keys on the server.','attention')+
       box(`<h3>What will be created</h3><p>A local certificate for this address, a public root to import on your phone and one password. The private files are created immediately, even if you cancel the Homebridge dialog.</p>
         ${unplug()}${tick('backup','I have a current backup and recorded the original charger settings.') }`)+
       actions(go(1,'Back'),button('provision','Create credentials','primary'))
-    return heading('Connection credentials','Use these details only for your charger. Transfer the public root to Files on your phone.')+
+    return heading('Connection credentials',generic(s)?'HTTP Basic · '+formatLabel(s.passwordFormat)+' password. Trust the public root on the charger. Keep the private key on the bridge.':'Use these details only for your charger. Transfer the public root to Files on your phone.')+
       credentials()+
       box(`<div class="split"><h3>Root certificate</h3>${s.rootAvailable?button('download','Download PEM'):''}</div>
          ${s.rootAvailable?`<small>SHA-256 fingerprint</small><code>${html(s.rootFingerprint)}</code>
@@ -509,12 +663,21 @@
          '<p>Your original setup manages the root separately. Keep the certificate already trusted by the station.</p>'}
          <small>Server certificate expires ${html(s.expiresAt?.slice(0,10)||'on the date stated in the certificate')}.</small>`)+
       (!s.aligned?msg('Stage the connection, confirm you saved the password if asked, then choose Save to Homebridge. Check the child bridge and listener before connecting the charger.'):'')+
-      (s.canRotate?`<details><summary>Replace or renew credentials</summary><p>Replacement writes a new password and root immediately. Keep the previous password and root for rollback. Restart the child and update both fields in Teltonika. Only one previous set is kept.</p>
-        ${unplug()}${tick('backup','I have saved a backup and can reconfigure the phone.') }
+      (s.canRotate?`<details><summary>Replace or renew credentials</summary><p>Replacement writes a new password and root immediately. Keep the previous password and root for rollback. Restart the child and update both fields ${generic(s)?'on the charger':'in Teltonika'}. Only one previous set is kept.</p>${generic(s)?replacementFormat():''}
+        ${unplug()}${tick('backup',generic(s)?'I saved a backup and can reconfigure the charger.':'I have saved a backup and can reconfigure the phone.') }
         ${actions(s.canRollback?button('rollback','Restore previous set','danger'):'',button('rotate','Replace credentials'))}</details>`:'')+
-      actions(go(1,'Bridge'),!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):'',go(3,'Phone guide →','primary'))
+      actions(go(1,'Bridge'),!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):'',go(3,guide()+' guide →','primary'))
   }
   function phone(){
+    if(generic(s))return heading('Connect your charger',profileLabel)+
+      box(`<h3>Secure WebSocket · HTTP Basic</h3>${copy('url','Full OCPP URL',savedURL())}
+        ${copy('user','Charge point identity and username',s.identity)}`,'panel')+
+      box(`<ol><li>Select OCPP 1.6 JSON and WSS. Import the public PEM root from Security. Keep certificate and IPv4 address verification enabled.</li>
+        <li>The final URL must match the one above, with the identity exactly once. If the charger adds just the identity, end the base URL with <strong>/ocpp/</strong>. If it adds the slash too, end with <strong>/ocpp</strong>.</li>
+        <li>${passwordHint(s.passwordFormat)}</li>
+        <li>Keep the car unplugged. Once Checks confirms the listener, connect and verify the station and connector 1. Inspection denies charging.</li></ol>`)+
+      (!s.aligned||!s.live?.listening?msg('Wait for the dedicated child to start and confirm the listener in Checks before switching backends.','attention'):'')+
+      actions(go(2,'Security'),go(4,'Check connection →','primary'))
     if(!s.rootAvailable)return heading('Keep your existing credentials','This profile was provisioned separately. Keep its trusted root, password and existing secure URL, which may use a DNS name.')+
       box(copy('user','Charger point identity',s.identity)+`<p>Verify the current Level 2 profile and URL with the host administrator. The listener address in Bridge may differ from the name in your certificate.</p>`)+
       actions(go(2,'Security'),go(4,'Check connection →','primary'))
@@ -595,8 +758,9 @@
     const recognized=ok&&l.recognized===true
     return box(statusRow('Dedicated child bridge','Separate from your other accessories',s.child,s.child?'Configured':'Set up required')+
         statusRow('Secure listener',html(s.address)+ ' · port '+html(s.port),l.listening,l.listening?'Listening':'Waiting')+
-        statusRow('OCPP connection','Level 2 · encrypted and authenticated',l.authenticated,l.authenticated?'Connected':'Waiting')+
-        statusRow('Charger identity',recognized?'Same secure profile · earlier model and serial check':'Teltonika EVC121 · model and serial',
+        statusRow('OCPP connection',generic(s)?'WSS · HTTP Basic':'Level 2 · encrypted and authenticated',l.authenticated,l.authenticated?'Connected':'Waiting')+
+        statusRow('Charger identity',recognized?'Same secure profile · earlier model and serial check':
+          generic(s)?html(s.vendor)+' · '+html(s.model)+' · serial check':'Teltonika EVC121 · model and serial',
           ok,ok?(recognized?'Recognized':'Verified'):'Waiting')+
         statusRow('Connector 1',(pause?pause+' · ':'')+connectorLabel(l),ok&&label!=='Unknown'&&connectorAge(l)<=15000,label))+
       box(`<div class="split"><strong>${s.mode==='manual'?'Apple Home control':'Inspection only'}</strong>${button('refresh','Refresh','inline')}</div>
@@ -604,17 +768,21 @@
         <small>${l.at?'Bridge update '+html(new Date(l.at).toLocaleTimeString())+' · Updates automatically':'No recent bridge update'} </small>
         ${button('monitor','Live monitoring →','inline')}`,'panel')+
       msg(trouble|| (s.mode==='manual'?'Verify each change in the vehicle app. An open session can wait for the car.':'Inspection denies charging. Leave the car unplugged until you choose access.'),trouble?'attention':'ok')+
-      offlineDiagnostics(ok?l.offlineSettings:null)
+      (generic(s)?'':offlineDiagnostics(ok?l.offlineSettings:null))
   }
   function checks(){
     return heading('Connection check','Follow the connection from Homebridge to the cable. These checks read the latest bridge report.')+
+      (generic(s)?msg(profileLabel+' · One connector. Confirm charging and stopping in the vehicle.','attention'):'')+
       '<div id="tc-check-status">'+checkStatus()+'</div>'+
       '<details id="tc-link" hidden><summary>Connection history · Read only</summary><div id="tc-link-body"></div></details>'+
       (!s.child?msg('After saving, choose Plugin Actions → Set Up Child Bridge. Enable Use Child Bridge, save and restart the parent once. Reopen Plugin Config afterward.'):'')+
-      (!s.aligned&&s.mode==='manual'&&s.child?tick('reactivate','I verified the unplugged charger and approve reactivating this manual profile, including its existing card-free and tag permissions.'):'')+
-      actions(go(3,'Phone'),(!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):''),go(5,'Review access →','primary'))
+      (!s.aligned&&s.mode==='manual'&&s.child?tick('reactivate',generic(s)?
+        'I verified the unplugged charger and approve reactivating Home control.':
+        'I verified the unplugged charger and approve reactivating this manual profile, including its existing card-free and tag permissions.'):'')+
+      actions(go(3,guide()),(!s.aligned?button('stage-current','Stage '+s.mode+' settings','primary'):''),go(5,'Review access →','primary'))
   }
   function reporting(){
+    if(generic(s))return ''
     const l=s.live,access=meterAccess(s)
     const state=l?.reporting?.state
     const waiting=l?.reporting?.busy&&!['checking','writing','verifying'].includes(state)
@@ -639,7 +807,7 @@
     const l=s.live,online=available(l,Date.now())
     const connector=currentConnector(l)
     const warning=commandWarning(l)||connectorAdvice(s)
-    return (warning?msg(warning,'attention'):'')+box(meterSnapshot(l,Date.now(),expiredAt))+
+    return (warning?msg(warning,'attention'):'')+box(meterSnapshot(l,Date.now(),expiredAt,generic(s)))+
       box(`<div class="split"><h3>Charging session</h3><strong>${pauseLabel(connector)||connector}</strong></div>
         <p>${online?sessionLine(l,connector,canResume(s)):'Session status unknown'}</p>
         ${warning?'':`<small>${online?connectorLabel(l)+'. ':''}${sessionAdvice(s)||'Check the car to confirm power delivery.'}</small>`}`,'panel')
@@ -648,7 +816,7 @@
     settingsMarkup=reporting()
     return `<div class="kicker">Connector 1 · Local meter</div>
       <div class="split"><h2>Live monitoring</h2>${button('refresh','Refresh','inline')}</div>
-      <p class="hint">Updates automatically. Opening this page leaves the charger’s settings unchanged.</p>
+      <p class="hint">${generic(s)?'Read only. During a confirmed session, this page shows supported readings the charger already sends. The plugin leaves reporting settings unchanged.':'Updates automatically. Opening this page leaves the charger’s settings unchanged.'}</p>
       <div id="tc-meter-body">${monitorBody()}</div>
       <div id="tc-meter-settings">${settingsMarkup}</div>`+actions(go(4,'Back to Checks'))
   }
@@ -675,6 +843,15 @@
   }
   function access(){
     const can=ready(s),tags=s.hasAllowedTags
+    if(generic(s))return heading('Choose Home access',profileLabel)+
+      msg('Inspection denies charging. With Home control enabled, this profile accepts only sessions started from Home. It cannot authorize cards or automatic plug-in charging.','attention')+
+      box(`<h3>Bridge permissions</h3><p class="hint">${s.mode==='manual'?'Home control is enabled in the private profile.':'The charger must report Available within 15 seconds of enabling Home control.'}</p>
+        ${tick('home','Allow paired HomeKit and Matter controllers and their automations to request Start and Stop. Charging could begin immediately.',s.mode==='manual')}
+        ${unplug()}${tick('agree','Apply these permissions now. I will save the matching Homebridge settings and restart the child.')}
+        ${!can||!available(s.live,Date.now())?msg(waitForStatus,'attention'):''}
+        ${actions(button('configure','Apply and stage settings','primary',!!s.blocked))}`)+
+      msg('Check the vehicle during the first test. Keep its Stop control available. The plugin leaves charger settings unchanged.')+
+      actions(go(4,'Checks'),go(6,'Pair in Home →','primary'))
     return heading('Choose who can charge','Card-free charging requires Apple Home control and separate permission. Both leave the vehicle timer and electrical limits unchanged.')+
       (s.live?.native?.value?msg('Charger reports '+html(modes[s.live.native.value])+' (mode '+html(s.live.native.value)+'). OCPP security stays at Level 2.'):'')+
       nativePanel()+
@@ -700,7 +877,7 @@
     return box(`<div class="kicker">Optional · Homebridge 2</div><h3>Matter outlet</h3>
       <p>Pair the same charger with a Matter controller. Paired users and automations can request Start and Stop. Pairing both outlets in Apple Home can create duplicate tiles.</p>
       <p>Keep Apple Home (HAP) enabled for your existing pairing. In <strong>Child Bridge Config</strong>, enable Matter separately and use its own pairing code.</p>
-      <p>Power needs separate approval in <strong>Checks → Live monitoring</strong> and a compatible controller. The outlet setting alone leaves charger reporting unchanged.</p>
+      <p>${generic(s)?'Power appears only when your charger sends fresh supported readings and your controller can display them.':'Power needs separate approval in <strong>Checks → Live monitoring</strong> and a compatible controller. The outlet setting alone leaves charger reporting unchanged.'}</p>
       <p><strong>Plugin outlet · ${on?'On':'Off'}</strong> &nbsp; Child bridge Matter · ${s.childMatter?'Configured':'Off'}</p>
       ${canChange?tick('matter','Expose this charger as a Matter outlet.',on)+
         actions(button('stage-matter','Review Matter setting','',true)):
@@ -712,12 +889,21 @@
        <li>Open <strong>Plugin Actions → Child Bridge Config</strong> for the pairing QR code. Keep the code private.</li>
        <li>In Apple Home, tap <strong>+ → Add Accessory</strong>, scan the child QR and choose a room for <strong>${html(name)}</strong>.</li></ol>`)+
       msg(s.mode==='manual'&&s.aligned&&s.child?(problem(s)||'Test only when immediate charging is acceptable. Check the vehicle before each tap.'):'Controls are not ready. Finish inspection, enable access and save the matching configuration first.','attention')+
-      box(`<h3>Confirm the first session</h3><p>When ready, plug in and check the car. A card-free session may open automatically. If none opens and Checks shows Start available, tap On once. Verify power in the car. When Stop is available, tap Off once and confirm delivery stops.</p>
+      box(`<h3>Confirm the first session</h3><p>When ready, plug in and check the car. ${generic(s)?'If Checks shows Start available, tap On once.':'A card-free session may open automatically. If none opens and Checks shows Start available, tap On once.'} Verify power in the car. When Stop is available, tap Off once and confirm delivery stops.</p>
       <p><strong>On</strong> can mean the car is waiting. <strong>In Use</strong> follows a fresh Charging report. A failed tap may still complete. Use the vehicle controls if needed.</p>`)+
       matterPanel()+
       actions(go(5,'Access'),go(4,'View live checks','primary'))
   }
   function help(){
+    if(isOcpp())return `<div class="kicker">${profileLabel}</div><h2>Recover your connection</h2>
+      <p>Check power in the vehicle first. If needed, stop there and wait for power to drop before unplugging. Keep the car unplugged through recovery.</p>
+      ${box('<h3>No Response</h3><p>Open Checks. Confirm authentication, station identity and fresh status for connector 1. Missing transaction readings can leave Stop unavailable. Avoid repeated taps.</p>')}
+      ${box('<h3>Credentials and network</h3><p>Check the trusted root and full WSS URL. Include the identity once and use it as the Basic username.</p>'+
+        (s.configured?'<p>'+passwordHint(s.passwordFormat)+'</p>':'')+
+        '<p>For a lost password, wrong format or expiring certificate, replace credentials in Security. Restart the child and update the password and root on the charger.</p>')}
+      ${box('<h3>Restore ordinary charging</h3><p>Restore the previous backend, credentials and authorization settings on the charger. Confirm ordinary charging separately. Stage Off, save and restart the child. Off does not stop a session or undo charger settings.</p>')}
+      ${tick('off','I have checked the car and restored the station settings.')}
+      ${actions(go(s.configured?4:0,'Back'),button('stage-off','Stage Off','danger'))}`
     return `<div class="kicker">Maintenance</div><h2>Recover your connection</h2>
       <p>Check the vehicle first. If a session is uncertain, stop from the vehicle and verify that power delivery has stopped. Keep the car unplugged during setup.</p>
       ${box(`<h3>No Response or a lost connection</h3><p>Review Checks. The bridge needs a fresh matching meter report to recover a known session. It never repeats a command. A missing reading can leave Stop unavailable.</p>`)}
@@ -729,7 +915,8 @@
   function remember() {
     if(screen!==1 || !$('name'))return
     name=field('name')
-    for(const k of Object.keys(draft)) if($(k))draft[k]=field(k)
+    for(const k of ['address','port','identity','serial'])if($(k))draft[k]=field(k)
+    if(isOcpp())for(const k of ['vendor','model'])if($(k))draft[k]=$(k).value
   }
   function erase(){
     clearTimeout(timer)
@@ -760,18 +947,19 @@
     screen=n
     const renderedAt=Date.now()
     connection(n)
-    $('nav').innerHTML=steps.map((label,i)=>button('step-'+i,label,i===(n===9?4:n)?'here':'',
-      (!s.configured&&i>2)||(i===2&&!s.configured&&!draft.serial))).join('')
+    $('nav').innerHTML=steps.map((label,i)=>button('step-'+i,i===3?guide():label,i===(n===9?4:n)?'here':'',
+      (!s.configured&&i>2)||(i===2&&!s.configured&&(!draft.serial||needsCheck())))).join('')
     $('nav').querySelector('.here')?.setAttribute('aria-current','step')
     view.innerHTML=[welcome,bridge,security,phone,checks,access,home,demo,help,monitor][n]()
-    if(diagnostics)$('offline').open=true
+    if(diagnostics&&$('offline'))$('offline').open=true
     if(n===4){priorHistory=undefined;updateHistory()}
     if(n===4||n===9){
       scheduleExpiry(renderedAt)
       refresh=setTimeout(poll,5000)
     }
-    const h=view.querySelector('h2,h1')
-    if(h){h.tabIndex=-1;h.focus({preventScroll:true})}
+    const prompt=n===1&&needsCheck()&&view.querySelector('#tc-compat-question,#tc-compat-result')
+    const h=prompt||view.querySelector('h2,h1')
+    if(h){h.tabIndex=-1;h.focus({preventScroll:!prompt})}
     host.fixScrollHeight?.()
   }
   function checkRevision(next){
@@ -800,14 +988,14 @@
   }
   function updateChecks(next){
     const renderedAt=Date.now()
-    const open=$('offline').open
+    const open=$('offline')?.open
     const focused=document.activeElement?.dataset?.action
     // Keep the approval input outside the live region. Editing it must
     // never freeze the status, and refreshing status must not steal focus.
     s=next
     connection(4)
     $('check-status').innerHTML=checkStatus()
-    $('offline').open=open
+    if($('offline'))$('offline').open=open
     updateHistory()
     if(!s.live&&$('reactivate'))$('reactivate').checked=false
     if(['refresh','monitor'].includes(focused))
@@ -831,7 +1019,7 @@
     const nextMarkup=reporting()
     // Preserve focus while the same choice is still being reviewed. Any
     // changed approval context clears the checkbox, including a reconnect.
-    if(changed||settingsMarkup!==nextMarkup){
+    if(!generic(s)&&(changed||settingsMarkup!==nextMarkup)){
       const open=$('reporting').open
       settingsMarkup=nextMarkup
       $('meter-settings').innerHTML=nextMarkup
@@ -883,6 +1071,7 @@
     view.innerHTML=`<div class="kicker">Review changes</div><h2>Save to Homebridge</h2>
       <p class="hint">Use only this editor until the save finishes. The outer Save button stays disabled.</p>
       ${box('<h3>'+html(staged[0].name||'EV Charger')+'</h3><p>Connection · '+html(mode)+'</p>'+
+        (generic(s)?'<p>'+profileLabel+' · '+formatLabel(s.passwordFormat)+' password</p>':'')+
         (matter!==undefined||staged[0].matterOutlet?'<p>Matter outlet · '+(staged[0].matterOutlet?'On':'Off')+'</p>':'')+
         '<small>'+(s.child?'Keep the existing child bridge and its pairing.':'Set up a dedicated child after saving.')+'</small>','panel')}
       ${matter?msg('Paired Matter users and automations can request Start and Stop. Pair Matter separately. Existing Apple Home (HAP) and charger reporting settings stay unchanged.'):''}
@@ -921,17 +1110,20 @@
         'Choose Plugin Actions → Set Up Child Bridge. Enable Use Child Bridge, keep Apple Home (HAP) enabled and save. Restart the parent once. This briefly interrupts other bridges.'}</p>
       ${mode==='demo'&&!s.child?msg('After restart, open Plugin Actions → Child Bridge Config and scan the child QR code in Apple Home.') : ''}
       ${matterChanged&&staged[0].matterOutlet?msg('Keep Apple Home (HAP) enabled. In Child Bridge Config, enable Matter and pair with its separate code. Check the car before using the outlet.') : ''}
-      ${mode==='inspect'?msg('Keep the car unplugged. Reopen Checks and confirm the listener before connecting the phone.','attention'):''}`
+      ${mode==='inspect'?msg('Keep the car unplugged. Reopen Checks and confirm the listener before connecting the '+(generic(s)?'charger.':'phone.'),'attention'):''}`
     host.fixScrollHeight?.()
   }
   function details(){
     remember()
     if(!name || name.length>48)failure('NAME')
     if(!s.configured){
+      if(needsCheck())failure('PROFILE')
+      if(screen===1&&$('profile')?.value!==(generic(draft)?'ocpp16j':'teltocharge'))failure('PROFILE')
       if(!s.addresses.includes(draft.address))failure('ADDRESS')
       if(!/^\d+$/.test(draft.port)||+draft.port<1024||+draft.port>65535)failure('PORT')
     }
     if(![draft.identity,draft.serial].every(v=>/^[\w-]{1,25}$/.test(v)))failure('IDENTITY')
+    if(isOcpp()&&![draft.vendor,draft.model].every(v=>typeof v==='string'&&v.trim()===v&&/^[ -~]{1,20}$/.test(v)))failure('LABEL')
   }
   async function write(op,extra) {
     await recheck()
@@ -947,6 +1139,7 @@
       return draw(screen)
     }
     if(staged)failure('SAVING')
+    if(action.startsWith('compat-'))return answer(action.slice(7))
     if(action.startsWith('step-')||action==='demo'||action==='help'||action==='monitor'){
       remember()
       let n=action==='demo'?7:action==='help'?8:action==='monitor'?9:Number(action.slice(5))
@@ -1030,15 +1223,25 @@
     }
     if(action==='correct'){
       details()
-      s=await write('correct',{identity:draft.identity,serial:draft.serial})
+      s=await write('correct',{identity:draft.identity,serial:draft.serial,
+        ...(generic(s)?{vendor:draft.vendor,model:draft.model}:{})})
       draft.serial=''
       draw(2)
       note('Correction saved. Restart the child bridge and verify the identity again.')
       return
     }
     if(action==='provision'||action==='rotate'){
-      if(action==='provision')details()
-      const payload=action==='provision'?{...draft,port:Number(draft.port)}:{}
+      const payload={}
+      if(action==='provision'){
+        if(s.configured||screen!==2)failure('PROFILE')
+        details()
+        if(generic(draft)&&(!yes('experimental')||!yes('backup')||!yes('unplugged')))failure('CONSENT')
+        Object.assign(payload,draft,{port:Number(draft.port)},generic(draft)?{experimental:true,passwordFormat:quiz.answers[formatIndex]}:{})
+      }else if(generic(s)){
+        const value=field('password-format')
+        if(!validFormat(value))failure('PROFILE')
+        payload.passwordFormat=value
+      }
       const out=await write(action,{...payload,backedUp:yes('backup')})
       s=out.state
       draft.serial=''
@@ -1046,13 +1249,14 @@
       secret=out.passwordHex
       timer=setTimeout(()=>{erase();if(screen===2&&!staged)draw(2);note('Password cleared. If it was lost, replace credentials in Security.')},300000)
       draw(2)
-      note('Private files created. Save the password and public root before closing.'+(action==='rotate'?' Restart the child, then update the app.':''))
+      note('Private files created. Save the password and public root before closing.'+(action==='rotate'?' Restart the child, then update the '+(generic(s)?'charger.':'app.'):''))
       return
     }
     if(action==='rollback'){
       if(!yes('backup'))failure('CONSENT')
       s=await write('rollback')
-      erase();draw(2);note('Previous credentials restored. Restart the child and use the previous password and root.')
+      erase();draw(2);note('Previous credentials restored. Restart the child and use the previous password and root.'+
+        (generic(s)?' '+passwordHint(s.passwordFormat):''))
       return
     }
     if(action==='configure'){
@@ -1060,7 +1264,8 @@
       const manual=yes('home'),card=yes('card'),allowWaitingStart=yes('waiting')
       if(!manual&&(card||allowWaitingStart))failure('CONSENT')
       const mode=manual?'manual':'inspect'
-      s=await write('configure',{mode,nativeNoAuth:card,allowDefaultId:card&&!yes('legacy'),allowWaitingStart,
+      s=await write('configure',generic(s)?{mode,allowHome:manual,chargerProfile:'ocpp16j'}:
+        {mode,nativeNoAuth:card,allowDefaultId:card&&!yes('legacy'),allowWaitingStart,
         restoreReviewed:yes('restore'),
         allowCableAccess:card,allowHome:manual,allowWaiting:allowWaitingStart})
       draw(4)
@@ -1068,6 +1273,7 @@
       return
     }
     if(action.startsWith('native-')||action==='ack'||action==='cancel'){
+      if(generic(s))failure('PROFILE')
       const op=action==='ack'||action==='cancel'?action:'request'
       const value=s.live?.native?.value
       if(op==='request'&&!yes('consent'))failure('CONSENT')
@@ -1082,6 +1288,27 @@
     }
   }
   $('view').addEventListener('change',event=>{
+    if(event.target===$('profile')&&screen===1&&!s.configured){
+      if(busy||staged||locked){
+        event.target.value=generic(draft)?'ocpp16j':'teltocharge'
+        return
+      }
+      remember()
+      // Discard station-specific fields on profile changes. A new
+      // TeltoCharge profile must retain its original request shape.
+      draft.serial=''
+      quiz.index=0
+      quiz.answers=[]
+      if(event.target.value==='ocpp16j')draft.chargerProfile='ocpp16j'
+      else{
+        delete draft.chargerProfile
+        delete draft.vendor
+        delete draft.model
+      }
+      draw(1)
+      if(!needsCheck())$('profile').focus({preventScroll:true})
+      return
+    }
     if(event.target===$('meter-enable')&&$('meter-restore'))$('meter-restore').checked=false
     if(event.target===$('meter-restore')&&$('meter-enable'))$('meter-enable').checked=false
     if(event.target===$('matter')){
@@ -1152,6 +1379,7 @@
       if((original[0]?.mode??'off')!==s.hostMode)failure('STALE')
       draft.address=s.addresses.length===1?s.addresses[0]:''
       draft.identity=s.identity||draft.identity
+      if(generic(s))Object.assign(draft,{vendor:s.vendor,model:s.model})
       draw(s.configured?4:0)
     }catch(e){
       showError(e)

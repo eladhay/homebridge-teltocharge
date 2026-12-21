@@ -1,5 +1,9 @@
 # Live monitoring and the Matter outlet
 
+The [experimental generic profile](GENERIC.md) displays supported reports received during a confirmed Home session. Its monitor is read-only. The reporting controls, native authorization and TeltoCharge-specific recovery options below apply to the EVC121.
+
+For a generic station, live watts are optional. To recover Home Stop after a disconnect during a session, the bridge needs a fresh, dated active connector report and a matching fresh meter sample for that transaction. If either is missing, use the vehicle’s independent Stop control.
+
 ### When the wallbox resumes a session
 
 When a session opens, Home can show **On** before the first power report arrives. The plugin clears readings from the previous session. A blank power value means that no fresh measurement is available. **0 W** means that the wallbox measured zero.

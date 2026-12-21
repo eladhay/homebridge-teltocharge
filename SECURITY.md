@@ -8,6 +8,10 @@ Use a maintained Homebridge 2 installation for a new deployment. Homebridge 1.11
 
 ## Before connecting a station
 
+The [experimental generic profile](docs/GENERIC.md) requires a new setup and separate approval for Home control. It binds enrollment and recovery to the configured vendor and model as well as station identity and serial. Generic HTTP Basic accepts only the selected password format. **Text** sends the 40 literal characters shown by the wizard. **Hex** decodes those characters into 20 bytes. Existing generic credentials default to Text. The EVC121 continues to use decoded bytes. Use the documented format and keep certificate validation enabled. Replacing credentials can change the generic format. Restoring the previous set restores its format too.
+
+Never reuse one profile’s credentials, session files or registration on another station. Native authorization and reporting writes are EVC121 features.
+
 - Keep OCPP off on the wallbox during software tests. Selecting **Inspect** in the plugin still makes it an OCPP server. It denies authorization requests and can interrupt normal plug-in charging. Use it only with the car unplugged during a planned test.
 - Treat **Manual** as permission to operate physical equipment. Review everyone and every automation with access to the accessory. Explicitly approved charger tags can authorize a session independently of a tap in Home.
 - Keep the listener on one trusted interface. Do not forward its port, expose it to the internet or weaken TLS to get a connection. Verify the certificate chain, server name, charge point identity and serial before attempting control.

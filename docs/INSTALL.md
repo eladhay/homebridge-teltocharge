@@ -1,5 +1,7 @@
 # Installation and recovery
 
+Version 0.3.0 uses the new display name **TeltoCharge – OCPP EV Charger**. Existing EVC121 installations use their saved settings automatically. Keep the same child bridge and storage. For a new station from another vendor, check the [experimental generic profile](GENERIC.md) first. The Teltonika phone, authorization, reporting and registration import instructions apply only to the EVC121.
+
 Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the normal setup. This guide covers host preparation, existing installations, connection problems and recovery. The current target is one Teltonika EVC121 on Homebridge. Keep the vehicle unplugged until inspection is complete.
 
 **For unattended plug-ins, the TeltoCharge child must be running and connected.** Test a plug-in with the owner present first. The car controls scheduled charging. A scheduled wake has not been tested.
@@ -29,7 +31,7 @@ The wizard checks file ownership and Unix permissions as soon as you open it. Us
 If the UI manages your plugins, skip this section. For a manually managed server, check that `npm root -g` under the service installation points to the directory Homebridge actually searches. Use the account authorized to manage that installation. Install one copy only.
 
 ```sh
-npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.2.2
+npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.3.0
 npm list --global --depth=0 homebridge-teltocharge
 ```
 

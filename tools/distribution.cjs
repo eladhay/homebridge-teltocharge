@@ -7,6 +7,7 @@ function distribution(pkg) {
   const name='homebridge-teltocharge'
   const project='https://github.com/eladhay/'+name
   assert.equal(pkg.name,name)
+  assert.equal(pkg.displayName,'TeltoCharge – OCPP EV Charger')
   assert.equal(pkg.main,'index.js')
   assert.equal(pkg.license,'MIT')
   assert.deepEqual(pkg.engines,{node:'^22.12.0 || ^24 || ^26',homebridge:'^1.11.4 || ^2.0.0'})
@@ -17,12 +18,12 @@ function distribution(pkg) {
   for(const k of ['homebridge-plugin','supports-hap','supports-matter'])assert.ok(pkg.keywords.includes(k))
   assert.deepEqual(Object.keys(pkg.scripts).sort(),['check','demo','test'])
   if (pkg.private===true) {
-    assert.match(pkg.version,/^0\.2\.2-preview\.[1-9]\d*$/)
+    assert.match(pkg.version,/^0\.3\.0-preview\.[1-9]\d*$/)
     assert.equal(Object.hasOwn(pkg,'publishConfig'),false)
     return 'preview'
   }
   assert.equal(Object.hasOwn(pkg,'private'),false)
-  assert.equal(pkg.version,'0.2.2')
+  assert.equal(pkg.version,'0.3.0')
   assert.deepEqual(pkg.publishConfig,{access:'public',registry:'https://registry.npmjs.org/'})
   return 'release'
 }

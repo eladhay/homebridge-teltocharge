@@ -5,6 +5,7 @@ const {homeValue}=require('./lib/station')
 const {simulate}=require('./lib/simulator')
 const {createHash}=require('node:crypto')
 const {eventLog}=require('./lib/logging')
+const {isGeneric}=require('./lib/profile')
 const ID='homebridge-teltocharge'
 const ALIAS='TeltoCharge'
 
@@ -80,12 +81,14 @@ module.exports=function register(api) {
       const uid=uuid.generate(ID+'/'+key)
       const cached=this.cached.find(a=>a.UUID===uid)
       const a=this.device=cached || new api.platformAccessory(name,uid)
+      const product=isGeneric(binding)?{manufacturer:binding.vendor,model:binding.model}:
+        {manufacturer:demo?'Demo':'Teltonika',model:demo?'Simulated EVC121':'TeltoCharge EVC121'}
       const outlet=a.getService(Service.Outlet) || a.addService(Service.Outlet,name)
       const on=outlet.getCharacteristic(C.On)
       const used=outlet.getCharacteristic(C.OutletInUse)
       a.getService(Service.AccessoryInformation)
-        .setCharacteristic(C.Manufacturer,demo?'Demo':'Teltonika')
-        .setCharacteristic(C.Model,demo?'Simulated EVC121':'TeltoCharge EVC121')
+        .setCharacteristic(C.Manufacturer,product.manufacturer)
+        .setCharacteristic(C.Model,product.model)
         .setCharacteristic(C.SerialNumber,demo?'SAMPLE':createHash('sha256').update(uid).digest('hex').slice(0,12))
       const refresh=state=>{
         on.updateValue(homeValue(state,'on') ?? unavailable())
@@ -159,7 +162,7 @@ module.exports=function register(api) {
       // Opting in cannot change the existing HAP UUID, cache or permissions.
       if(config.mode==='manual' && config.matterOutlet===true){
         try {
-          this.matter=createMatter({api,log:this.log,config,station,uid,name,cached:this.cachedMatter})
+          this.matter=createMatter({api,log:this.log,config,station,uid,name,product,cached:this.cachedMatter})
           this.matter.update(station.read(),null)
         }catch{this.log.warn('Matter unavailable. Check the child bridge configuration.')}
       }

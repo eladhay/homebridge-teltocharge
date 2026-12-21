@@ -1,15 +1,41 @@
-# TeltoCharge for Homebridge
+# TeltoCharge – OCPP EV Charger
 
 [![verified-by-homebridge](https://img.shields.io/badge/_-verified-blueviolet?color=%23491F59&style=flat&logoColor=%23FFFFFF&logo=homebridge)](https://github.com/homebridge/homebridge/wiki/Verified-Plugins)
 [![Verify](https://github.com/eladhay/homebridge-teltocharge/actions/workflows/verify.yml/badge.svg)](https://github.com/eladhay/homebridge-teltocharge/actions/workflows/verify.yml)
 
-See a charging session in Apple Home and request Start or Stop from one outlet. A Teltonika EVC121 connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
+See a charging session in Apple Home and request Start or Stop from one outlet. One wallbox connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**0.2.2** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
+**0.3.0** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
+
+**Existing owners can keep their setup.** The display name changed. The package remains `homebridge-teltocharge`, the platform is still `TeltoCharge` and the accessory identities stay the same. Keep your child bridge, settings and pairings. The public 0.2.2 installer does not include the experimental profile.
+
+| Charger profile | Control and readings | Evidence |
+| --- | --- | --- |
+| [Teltonika TeltoCharge EVC121](#connect-a-real-charger) · default | Home Start and Stop, optional Default ID and optional reporting changes | Prior hardware tests and simulator regressions |
+| [Generic OCPP 1.6J](docs/GENERIC.md) · experimental | Home-initiated sessions on connector 1. Shows supported readings already sent by the charger. No automatic or card authorization. | Simulators only. No compatibility claim for another model. |
+
+**Have another charger?** In a new setup, open **Bridge → Generic OCPP 1.6J → Will my charger work?** [Five questions](docs/GENERIC.md#will-my-charger-work) help you check your charger before changing anything. The EVC121 setup below and saved profiles skip this check.
+
+<details>
+<summary>Which other chargers might work? Examples from Europe, the US and China</summary>
+
+Only the [EVC121](#what-has-been-tested) has been tested on hardware. These examples describe specific regional versions. Check your exact model and firmware before switching servers.
+
+| Region | Charger | What to check first |
+| --- | --- | --- |
+| Europe and US | Wallbox Pulsar Max [PLP4](https://support.wallbox.com/en/rn/release-of-27th-october-2025/) and Pulsar Plus e [PUP2](https://support.wallbox.com/na/rn/release-of-25th-nov-2025/) | Promising candidates with documented root certificate import. Verify private IP validation and password format. Check US PUP1 separately. |
+| Europe | [Zaptec Go](https://docs.zaptec.com/docs/zaptec-go-ocpp16j-configuration-guide) and [go-e Gemini 2.0](https://go-e.com/en/products/go-e-charger-gemini-2-0) | Verify access to a local backend, certificate checks and HTTP Basic. Zaptec needs native OCPP. |
+| Europe | [Easee Direct OCPP](https://developer.easee.com/docs/ocpp-commissioning-api) | Secure setup requires a domain name. The plugin issues an IP-only certificate. |
+| US | [Grizzl-E Smart](https://grizzl-e.com/ocpp-access) and [Tesla Universal Wall Connector](https://openchargealliance.org/wp-content/uploads/2024/10/Certificate_OCA.0016.0900.CS_Tesla.pdf#page=5) | Verify third-party access, secure local sign-in and connector 1 reports. |
+| US and China | ChargePoint Home Flex (US), Autel MaxiCharger AC, Huawei Home Charger, StarCharge Xingyue and NIO Power Home (China) | The reviewed owner guides do not establish a compatible local connection. Choose **Not sure** if the installer cannot confirm one. |
+
+See the [model notes and sources](docs/GENERIC.md#charger-examples) for firmware, boot labels, test limits and regional differences. Generic control requires a Home request for each new session. The plugin does not configure these chargers for automatic plug-in charging.
+
+</details>
 
 Already using the HomeKit outlet? Keep your pairing. **Live monitoring** and **Matter** are both off by default. Enable monitoring to see six readings in Plugin Config with your existing bridge. Pair the optional Matter outlet separately to show power in compatible apps such as Apple Home.
 
-On a reconnect the wallbox can resume with meter reports before sending status. The bridge can use repeated fresh reports for one transaction to restore control. An open session can show **On · 0 W** while the vehicle waits. See [session recovery](docs/MONITORING.md#when-the-wallbox-resumes-a-session).
+On a reconnect the EVC121 can resume with meter reports before sending status. The bridge can use repeated fresh reports for one transaction to restore control. [Generic recovery](docs/GENERIC.md#read-status-and-power) also needs a fresh connector status. An open session can show **On · 0 W** while the vehicle waits. See [session recovery](docs/MONITORING.md#when-the-wallbox-resumes-a-session).
 
 **For unattended plug-ins, keep the TeltoCharge child bridge running and connected to the wallbox.** Check that your car starts charging as expected before relying on it overnight. The car controls its timer. A scheduled wake remains untested. [What happens during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -127,7 +153,7 @@ When immediate charging is acceptable, plug the vehicle in and watch the car app
 
 ## Live monitoring
 
-**Plugin Config → Checks → Live monitoring** shows the latest readings for a confirmed session, including available phase values. Choose **Enable live monitoring** to request all six measurements every 15 seconds. The plug-in first saves the original reporting settings, then checks the wallbox after each change. You can keep using your original Apple Home outlet throughout. After a reconnect, **Unverified** can appear while the bridge retries a timed-out meter check. The bridge reads the saved settings again without sending changes. A missing measurement appears as a dash.
+**Plugin Config → Checks → Live monitoring** shows the latest readings for a confirmed session, including available phase values. On the EVC121, choose **Enable live monitoring** to request all six measurements every 15 seconds. The plugin first saves the original reporting settings, then checks the wallbox after each change. You can keep using your original Apple Home outlet throughout. After a reconnect, **Unverified** can appear while the bridge retries a timed-out meter check. The bridge reads the saved settings again without sending changes. A missing measurement appears as a dash. [Generic stations](docs/GENERIC.md) choose their own reporting interval.
 
 <img src="docs/images/setup-monitor.png" width="660" alt="Live monitoring in Plugin Config showing sample power, cumulative energy, current drawn, current offered, voltage and temperature">
 
@@ -167,7 +193,7 @@ In **Plugin Config → Home**, review and save **Matter outlet**. Enable Matter 
 
 The TeltoCharge child logs a warning **28 days, 14 days, 7 days and 1 day** before expiry and again at expiry. If the listener starts or wakes during that window, it logs one reminder for the deadlines it missed. Renewal is manual.
 
-When charging has stopped and the car is unplugged, back up the bridge and keep the current password and public root. Choose **Security → Replace or renew credentials**. Save the new password and PEM, restart the TeltoCharge child and update both in the Teltonika app. [Follow the renewal and rollback steps](docs/INSTALL.md#renew-the-server-certificate). For certificates issued outside the wizard, contact the original issuer or administrator.
+When charging has stopped and the car is unplugged, back up the bridge and keep the current password and public root. Choose **Security → Replace or renew credentials**. Save the new password and PEM, restart the TeltoCharge child and update both on the charger. Follow the steps for [TeltoCharge renewal and rollback](docs/INSTALL.md#renew-the-server-certificate) or [generic credentials and password format](docs/GENERIC.md#change-the-password-format). For certificates issued outside the wizard, contact the original issuer or administrator.
 
 ## What the outlet means
 
@@ -200,8 +226,11 @@ Check **Plugin Config → Checks** for current status. Normal logs show session 
 
 ## What has been tested
 
+The 0.3.0 test suite includes synthetic OCPP clients with different authorization, ordering and reconnect behavior. The tests include refusing optional reads, lost command replies and replay protection. Each EVC121 observation below applies to the named build and hardware.
+
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
+| EVC121 and Homebridge 2.5.1 · 0.3.0-preview.1 | The existing Matter child recovered its paused session and Stop availability after an upgrade from 0.2.2. All six measurements returned. Apple Home showed On at 0 W after reopening. | No Start or Stop was sent. This used the TeltoCharge profile. The generic profile has simulator coverage only. |
 | EVC121 firmware 1.16.6 and Homebridge 2.5.1 · 0.2.2-preview.14 | The paired Matter child restarted and recovered the open session on the same cable. Home ended it, opened two more sessions with distinct IDs and ended both. The tile showed On before the first 0 W reading arrived. | The vehicle was waiting. This verified session control at zero power. The station supplied the next status quickly after Stop. Longer delays after Stop were tested in simulation. |
 | Same build and hardware · overnight reconnects | After the wallbox declined all three status requests and a meter request, its regular meter reports restored the same session and Stop without unplugging. On one connection, the wallbox went about an hour without a connector status report. | The meter reported 0 W. Home could still show On while Stop was unavailable. No overnight commands were sent. [Check whether Stop is available](docs/MONITORING.md#when-the-wallbox-resumes-a-session). |
 | EVC121 firmware 1.16.6 and Homebridge 2.5.1 · 0.2.2-preview.13 | A previously paired Matter child recovered the session from recurring meter reports and a dated pause on the same cable. The station sent no new Boot, authorization or Start on reconnect. Home ended the recovered session, opened another and showed On while the vehicle waited at 0 W. | A second confirmed end timed out in Home. A usable connector report came 57 seconds later. This led to a separate fix for delayed status. |

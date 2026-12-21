@@ -11,13 +11,16 @@ const {PluginsSettingsUiService}=require(join(host,'dist/modules/custom-plugins/
 const {chromium}=require(process.env.PLAYWRIGHT_ROOT||'playwright')
 const root=process.env.TELTO_PACKAGE||resolve(__dirname,'..')
 const ui=join(root,'homebridge-ui/public')
+const {compatibilityQuestions}=require(join(ui,'editor.js'))
 const {createOnboarding}=require(join(root,'lib/onboarding'))
 const {createSetup}=require(join(root,'lib/setup'))
 const {bridgeFiles}=require(join(root,'lib/commission'))
 const {createMonitor}=require(join(root,'lib/monitor'))
 const storage=fs.mkdtempSync(join(tmpdir(),'telto-example-'))
 const config=join(storage,'config.json')
-const target=process.argv[2]&&resolve(process.argv[2])
+const generic=process.argv.includes('--generic')
+const format=process.argv.includes('--hex')?'hex':'text'
+const target=process.argv[2]&&process.argv[2]!=='--generic'&&resolve(process.argv[2])
 const ip='192.168.42.15'
 let blocks=[], staged, enabled=false,secret,saves=0
 const save=()=>fs.writeFileSync(config,JSON.stringify({platforms:[{platform:'config',auth:'form'},...blocks]}),{mode:0o600})
@@ -91,7 +94,7 @@ async function verify(browser){
   const page=await browser.newPage({viewport:{width:730,height:1250},deviceScaleFactor:2,acceptDownloads:true,
     locale:'en-US',timezoneId:'UTC'})
   const issues=[]
-  const meterRequests=[]
+  const meterRequests=[],actions=[],provisionKeys=[]
   page.setDefaultTimeout(5600)
   page.on('pageerror',e=>issues.push(e.message))
   const outer=`<!doctype html><style>*{margin:0;border:0}iframe{width:100%;height:1900px;display:block}</style>
@@ -118,7 +121,9 @@ async function verify(browser){
       case 'button.save.disabled':enabled=false;break
       case 'request':
         try {
+          actions.push(m.path)
           if(m.path==='/meter')meterRequests.push(m.body.action)
+          if(m.path==='/provision')provisionKeys.push(Object.keys(m.body).sort())
           data=routes[m.path](m.body)
           if(data?.passwordHex)secret=data.passwordHex
         } catch(e){return {success:false,data:{message:e.code}}}
@@ -149,6 +154,104 @@ async function verify(browser){
     await el('#tc-view:not([aria-busy=true])').waitFor()
   }
   const reload=async()=>{staged=undefined;await page.goto('https://bridge.invalid/');await el('#tc h1,#tc h2').first().waitFor()}
+  async function checkWidths() {
+    for (const width of [350,730]) {
+      await page.setViewportSize({width,height:1500})
+      assert.ok(await el('#tc').evaluate(body=>body.scrollWidth<=body.clientWidth+1),
+        'Setup must fit without horizontal scrolling')
+    }
+    await page.setViewportSize({width:730,height:1250})
+  }
+  async function noWizard() {
+    assert.equal(await el('#tc-compatibility,[data-action^="compat-"]').count(),0)
+    assert.doesNotMatch(await el('#tc-view').innerText(),/Will my charger work\?/i)
+  }
+  async function checkBridgePage(isGeneric) {
+    assert.equal(await el('#tc-profile').inputValue(),isGeneric?'ocpp16j':'teltocharge')
+    assert.equal(await el('#tc-model,#tc-vendor').count(),isGeneric?2:0)
+    if(!isGeneric)await noWizard()
+    await checkWidths()
+  }
+  async function checkReturningOwner(isGeneric) {
+    await reload()
+    assert.equal(await el('#tc-nav [aria-current="step"]').innerText(),'Checks')
+    await noWizard()
+    await click('step-1')
+    assert.equal(await el('#tc-profile').count(),0)
+    await noWizard()
+    if(!isGeneric) {
+      assert.equal(await el('#tc-vendor,#tc-model,#tc-experimental').count(),0)
+      assert.doesNotMatch(await el('#tc-view').innerText(),/experimental|generic ocpp/i)
+    }
+  }
+  async function checkPreflight(){
+    assert.equal(await el('#tc-nav button').count(),7)
+    assert.equal(await el('#tc-nav [aria-current="step"]').innerText(),'Bridge')
+    assert.ok(await el('#tc-nav [data-action="step-2"]').isDisabled())
+    assert.equal(await el('#tc-serial,#tc-vendor,#tc-model,#tc-identity,#tc-secret,[data-action="network"],[data-action="provision"]').count(),0)
+    assert.equal(await btn('compat-continue').count(),0)
+    assert.equal(setup.state().configured,false)
+    assert.equal(secret,undefined)
+    assert.equal(saves,0)
+    assert.equal(staged,undefined)
+    assert.equal(enabled,false)
+    assert.deepEqual(actions.filter(path=>path!=='/state'),[])
+  }
+  async function assess(answers,outcome,issue){
+    for(const answer of answers)await click('compat-'+answer)
+    assert.equal(await el('#tc-compat-result').innerText(),outcome)
+    assert.ok(await el('#tc-compat-result:focus').count())
+    if(issue!==undefined){
+      assert.ok((await el('#tc-compatibility').innerText()).includes(compatibilityQuestions[issue].reason))
+      await checkPreflight()
+    }
+    await checkWidths()
+  }
+  async function checkUncertainCharger(){
+    theme.mode='dark'
+    await reload();await el('#tc.dark').waitFor()
+    await click('step-1')
+    const before=actions.length
+    await el('#tc-profile').selectOption('ocpp16j')
+    assert.ok(await el('#tc-compat-question:focus').count())
+    await checkPreflight()
+    await checkWidths()
+    await btn('compat-yes').press('Enter')
+    assert.ok(await el('#tc-compat-question:focus').count())
+    await assess(['yes','unsure','yes','yes'],'Needs verification',2)
+    await click('compat-back')
+    assert.equal(await btn('compat-yes').getAttribute('aria-pressed'),'true')
+    await assess(['no'],'Currently unsupported',4)
+    await click('compat-edit')
+    await checkPreflight()
+    assert.equal(await btn('compat-yes').getAttribute('aria-pressed'),'true')
+    assert.ok((await el('#tc-compatibility').innerText()).includes(compatibilityQuestions[0].guide))
+    assert.equal(actions.length,before,'Checking compatibility must stay local to the editor')
+    theme.mode='light'
+    await reload()
+  }
+  async function passPreflight(screenshots,choice){
+    await el('#tc-profile').selectOption('ocpp16j')
+    await checkPreflight()
+    assert.equal(await el('#tc-compatibility [aria-pressed="true"]').count(),0)
+    assert.match(await el('#tc-view').innerText(),/Will my charger work\?/)
+    assert.ok((await el('#tc-compatibility').innerText()).includes(compatibilityQuestions[0].guide))
+    if(screenshots)await capture('generic-wizard')
+    await click('compat-yes');await click('compat-yes')
+    assert.equal(await btn('compat-yes').count(),0)
+    assert.ok(await btn('compat-text').isVisible()&&await btn('compat-hex').isVisible())
+    await checkWidths()
+    if(screenshots)await capture('generic-format')
+    await click('compat-'+(choice==='text'?'hex':'text'))
+    await click('compat-back')
+    assert.equal(await btn('compat-'+(choice==='text'?'hex':'text')).getAttribute('aria-pressed'),'true')
+    await assess([choice,'yes','yes'],'Looks compatible')
+    if(screenshots)await capture('generic-result')
+    await click('compat-continue')
+    assert.equal(await el('#tc-serial').inputValue(),'')
+    assert.equal(await el('#tc-vendor').inputValue(),'')
+    assert.equal(await el('#tc-model').inputValue(),'')
+  }
   async function capture(id){
     const body=el('#tc')
     assert.ok(await body.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'horizontal overflow in '+id)
@@ -183,11 +286,119 @@ async function verify(browser){
   }
   try{
     await reload()
+    if(generic){
+      await checkUncertainCharger()
+      await click('step-1')
+      await checkBridgePage(false)
+      await fill('serial','SAMPLE-TEST-000')
+      const other=format==='text'?'hex':'text'
+      await passPreflight(true,format)
+      await fill('vendor','Example AC')
+      await fill('model','Wall One')
+      await fill('serial','SAMPLE-TEST-000')
+      await click('network')
+      await click('step-1')
+      // Previously entered station details must not unlock Security after an answer changes.
+      await click('compat-edit')
+      await assess(['no','yes',other,'yes','yes'],'Currently unsupported',0)
+      await el('#tc-profile').selectOption('teltocharge')
+      await checkBridgePage(false)
+      await passPreflight(false,format)
+      await fill('vendor','Example AC')
+      await fill('model','Wall One')
+      await fill('identity','Garage01')
+      await checkBridgePage(true)
+      await capture('generic')
+      await fill('serial','SAMPLE-TEST-000')
+      const url='wss://'+ip+':9443/ocpp/Garage01'
+      await click('network')
+      assert.equal(await el('#tc-target').innerText(),url)
+      await check('unplugged');await check('backup');await click('provision')
+      assert.ok(await el('#tc-note.issue').isVisible())
+      assert.equal(setup.state().configured,false)
+      assert.deepEqual(provisionKeys,[])
+      await check('experimental');await click('provision')
+      assert.deepEqual(provisionKeys,[['address','backedUp','chargerProfile','confirm','experimental',
+        'hostRevision','identity','model','passwordFormat','port','revision','serial','unplugged','vendor']])
+      assert.equal(await el('#tc-secret').getAttribute('type'),'password')
+      assert.match(secret,/^[a-f0-9]{40}$/)
+      const binding=()=>JSON.parse(fs.readFileSync(join(storage,'teltocharge/connection.json')))
+      const hash=value=>require('node:crypto').createHash('sha256').update(Buffer.from(secret,value==='hex'?'hex':'utf8')).digest('hex')
+      const initialHash=hash(format)
+      assert.equal(binding().passwordHash,initialHash)
+      assert.equal(setup.state().passwordFormat,format)
+      await click('forget');await click('stage-current');await click('commit')
+      assert.equal(blocks[0].mode,'inspect')
+      assert.equal(setup.state().chargerProfile,'ocpp16j')
+      assert.deepEqual(Object.keys(blocks[0]).sort(),['bindAddress','mode','name','platform','port'])
+      const child={username:'02:01:02:03:04:05',port:51931}
+      blocks[0]._bridge=structuredClone(child);save()
+      const publish=extra=>bridgeFiles(join(storage,'teltocharge'),setup.state().revision).publishStatus({
+        listening:true,authenticated:true,identified:true,connector:'Available',connectorAt:Date.now(),...extra})
+      publish()
+      await checkReturningOwner(true)
+      await click('step-2')
+      const renewal=async expected=>{
+        await el('details:has(#tc-password-format) > summary').click()
+        assert.equal(await el('#tc-password-format').inputValue(),expected)
+        await checkWidths()
+        await check('unplugged');await check('backup')
+      }
+      await renewal(format)
+      await el('#tc-password-format').selectOption(other)
+      await click('rotate')
+      assert.equal(setup.state().passwordFormat,other)
+      assert.equal(setup.state().previousPasswordFormat,format)
+      assert.equal(binding().passwordHash,hash(other))
+      assert.notEqual(binding().passwordHash,initialHash)
+      await click('forget')
+      publish()
+      await renewal(other)
+      await click('rollback')
+      assert.equal(binding().passwordHash,initialHash)
+      assert.equal(setup.state().passwordFormat,format)
+      assert.equal(setup.state().canRollback,false)
+      assert.equal(saves,1)
+      publish()
+      await checkReturningOwner(true)
+      await click('step-3')
+      assert.equal(await el('#tc-url').innerText(),url)
+      assert.match(await el('#tc-view').innerText(),/identity exactly once[\s\S]*\/ocpp\/[\s\S]*\/ocpp\./)
+      assert.match(await el('#tc-view').innerText(),format==='hex'?/20 bytes/:/literal text/)
+      await page.setViewportSize({width:360,height:1500})
+      await capture('generic-connection')
+      await click('step-5')
+      assert.equal(await el('#tc-card,#tc-waiting,#tc-legacy').count(),0)
+      await check('home');await check('unplugged');await check('agree')
+      await click('configure');await click('commit')
+      assert.equal(saves,2)
+      assert.equal(blocks[0].mode,'manual')
+      assert.deepEqual(blocks[0]._bridge,child)
+      assert.equal(setup.state().nativeNoAuth,false)
+      assert.ok(!JSON.stringify(blocks).includes(secret))
+      theme.mode='dark'
+      publish({connector:'Charging',session:true,canStop:true,monitoring:true,
+        meter:{at:Date.now()-1000,powerW:7280,energyWh:164250}})
+      await reload();await el('#tc.dark').waitFor();await click('monitor')
+      assert.equal(await el('#tc-meter-state').innerText(),'Fresh')
+      assert.match(await el('#tc-meter-body').innerText(),/7\.28 kW/)
+      assert.equal(await el('#tc-meter-values .no-value').count(),4)
+      assert.equal(await el('#tc-reporting,#tc-meter-enable,#tc-meter-restore').count(),0)
+      await capture('generic-monitor')
+      publish({connector:'Finishing',monitoring:true,session:false})
+      await click('refresh')
+      assert.equal(await el('#tc-meter-values .no-value').count(),6)
+      assert.deepEqual(actions.filter(a=>!['/state','/validate'].includes(a)),['/provision','/rotate','/rollback','/configure'])
+      assert.deepEqual(issues,[])
+      console.log('Generic onboarding, opt-in, private settings and passive meter checks passed with Homebridge UI '+version)
+      return
+    }
     await capture('welcome')
     await click('demo');await click('sim-Charging')
     assert.match(await el('#tc-view').innerText(),/drawing power/)
     await click('sim-Offline');assert.equal(staged,undefined)
     await click('step-1')
+    await checkBridgePage(false)
     await capture('bridge')
     await fill('serial','SAMPLE-TEST-000')
     await click('network')
@@ -224,7 +435,7 @@ async function verify(browser){
       native:{value:v,readOnly:false,verified:true,state:'verified'},...extra
     })
     report()
-    await reload();await click('step-3')
+    await checkReturningOwner(false);await click('step-3')
     await capture('phone')
     await page.setViewportSize({width:390,height:1400});await capture('mobile')
     await page.setViewportSize({width:730,height:1250})
