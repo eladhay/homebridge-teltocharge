@@ -5,9 +5,9 @@ const {readFileSync}=require('node:fs')
 const {join}=require('node:path')
 const {distribution,checkReleaseFiles}=require('../tools/distribution.cjs')
 const current=require('../package.json')
-const preview={...current,version:'0.3.3-preview.2',private:true}
+const preview={...current,version:'0.3.4-preview.1',private:true}
 delete preview.publishConfig
-const release={...preview,version:'0.3.3',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
+const release={...preview,version:'0.3.4',publishConfig:{access:'public',registry:'https://registry.npmjs.org/'}}
 delete release.private
 
 test('Public instructions and the newest changelog entry match the release version',()=>{
@@ -35,7 +35,8 @@ test('Preview archives stay private and require an explicit reviewed version tra
   assert.equal(distribution(preview),'preview')
   assert.equal(distribution(release),'release')
   assert.equal(distribution(current),'release')
-  for (const version of ['0.2.0','0.2.1','0.2.2','0.2.3','0.2.1-preview.13','0.3.0','0.3.1','0.3.2']) assert.throws(()=>distribution({...release,version}))
+  assert.throws(()=>distribution({...preview,version:'0.3.3-preview.2'}))
+  for (const version of ['0.2.0','0.2.1','0.2.2','0.2.3','0.2.1-preview.13','0.3.0','0.3.1','0.3.2','0.3.3']) assert.throws(()=>distribution({...release,version}))
   assert.throws(()=>distribution({...preview,version:'0.2.2-preview.1'}))
   for(const manifest of [{...preview,private:false},{...preview,private:undefined},{...preview,version:'0.1.0'},
     {...preview,publishConfig:release.publishConfig},{...release,version:'0.1.0'},

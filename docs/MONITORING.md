@@ -71,6 +71,10 @@ A dash means unavailable. A measured zero appears as zero. **Readings expire aft
 
 An outlet can stay **On** while charging is paused. A timed-out command can still take effect. Check power in the car and use the vehicle controls to stop if needed.
 
+### When the car is unplugged
+
+If the charger has recently confirmed **Available** and the session is clear, tapping **On** on the Matter outlet reports **Off** again. Home may briefly show **On** before the tile returns to **Off**. The bridge sends no Start and saves no request for later. Plug-in authorization and the car's schedule still apply normally. If Home shows **No Response**, check the connection and connector status in **Checks**.
+
 ### When the session is unclear
 
 A wallbox can answer the bridge while withholding connector status. In **Checks → Live monitoring**, **Unverified** means the bridge cannot yet confirm the reporting settings. **Waiting for status** means the wallbox confirmed the settings but the connector state is still unknown. Dashes are missing values. Check the vehicle before taking any action. See [Connected without a connector report](INSTALL.md#connected-without-a-connector-report) for an example and the automatic checks.

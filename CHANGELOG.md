@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.4
+
+- When the connector is confirmed available with no car, an On tap on the Matter outlet reports Off again. It sends no Start and leaves nothing queued for the next plug-in. An unavailable charger or a failed charging request still returns an error.
+
 ## 0.3.3
 
 - Recover a TeltoCharge Default ID session from a consistent series of live readings even if the status arrives first, comes from the previous connection, or never arrives. Recovery works after a pause without requiring a previous Stop on this cable.

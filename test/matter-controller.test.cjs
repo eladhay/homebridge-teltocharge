@@ -82,7 +82,7 @@ test('Commission a software controller, report four measurements and observe the
   outlet=createMatter({api,config,log,station:demo.station,name:'EV Charger Demo',uid:'test'})
   try {
     assert.equal(await outlet.ready,true)
-    demo.scene('ready')
+    demo.scene('unplugged')
     await last
     await server.serverNode.start()
     await controller.start()
@@ -93,6 +93,48 @@ test('Commission a software controller, report four measurements and observe the
     const [device]=server.accessories.values()
     const remote=peer.endpoints.for(device.endpoint.number)
     assert.ok(remote)
+    const wait=async fn=>{
+      for(let i=0;i<60 && !fn();i++) await new Promise(resolve=>setTimeout(resolve,100))
+      assert.equal(fn(),true)
+    }
+
+    // The controller can request On even with no cable. Stay reachable
+    // and Off throughout, including between subscription reports.
+    const s=demo.station
+    await wait(()=>remote.state.bridgedDeviceBasicInformation?.reachable===true &&
+      remote.state.onOff?.onOff===false)
+    const version=()=>remote.behaviors.versionOf('onOff')
+    const unexpected=[]
+    const record=value=>{if (value!==false) unexpected.push(value)}
+    const changed=device.endpoint.events.onOff.onOff$Changed
+    changed.on(record)
+    try {
+      for(let i=0;i<2;i++){
+        assert.equal(s.read().status,'Available')
+        assert.equal(s.read().canStart,false)
+        const before=version()
+        assert.ok(Number.isInteger(before))
+        await remote.commandsOf('onOff').on()
+        // A successful command alone could leave an optimistic tile On.
+        // Verify a new report actually reached the commissioned subscriber.
+        await wait(()=>Number.isInteger(version()) && version()!==before)
+        await last
+        assert.equal(remote.state.bridgedDeviceBasicInformation.reachable,true)
+        assert.equal(remote.state.onOff.onOff,false)
+        assert.equal(s.read().pending,null)
+        assert.equal(s.late,null)
+        assert.deepEqual(demo.commands,[])
+      }
+      // Only a new explicit On after insertion may start this simulator.
+      demo.scene('ready')
+      await last
+      assert.equal(s.read().canStart,true)
+      assert.equal(s.read().pending,null)
+      assert.deepEqual(demo.commands,[])
+      assert.deepEqual(unexpected,[])
+    } finally {
+      changed.off(record)
+    }
     await remote.commandsOf('onOff').on()
     await last
     assert.deepEqual(demo.commands,['RemoteStartTransaction'])
@@ -113,10 +155,6 @@ test('Commission a software controller, report four measurements and observe the
     assert.equal(Number(remote.state.electricalPowerMeasurement.activeCurrent),15670)
     assert.equal(Number(remote.state.electricalEnergyMeasurement.cumulativeEnergyImported.energy),1234567500)
     assert.equal(remote.state.onOff.onOff,true)
-    const wait=async fn=>{
-      for(let i=0;i<60 && !fn();i++) await new Promise(resolve=>setTimeout(resolve,100))
-      assert.equal(fn(),true)
-    }
     // A paused EVC121 can report total power and energy, with current
     // and voltage only by phase. Clear previous single-value readings.
     demo.scene('waiting')
@@ -142,7 +180,6 @@ test('Commission a software controller, report four measurements and observe the
     await wait(()=>remote.state.onOff.onOff===false)
     // Feed the connection a post-Stop mismatch. Only the local station
     // clock advances. The controller still sees real Matter subscriptions.
-    const s=demo.station
     s.tags.clear()
     s.plugAndCharge=true
     let elapsed=0

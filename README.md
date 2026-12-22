@@ -5,7 +5,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. One wallbox connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**0.3.3** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
+**0.3.4** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
 
 **Existing owners can keep their setup.** The display name changed. The package remains `homebridge-teltocharge`, the platform is still `TeltoCharge` and the accessory identities stay the same. Keep your child bridge, settings and pairings. The public 0.2.2 installer does not include the experimental profile.
 
@@ -36,6 +36,8 @@ See the [model notes and sources](docs/GENERIC.md#charger-examples) for firmware
 Already using the HomeKit outlet? Keep your pairing. **Live monitoring** and **Matter** are both off by default. Enable monitoring to see six readings in Plugin Config with your existing bridge. Pair the optional Matter outlet separately to show power in compatible apps such as Apple Home.
 
 On a reconnect the EVC121 can send status first, send meter reports first or skip a status update. In Default ID mode the bridge can use repeated fresh readings for one transaction to restore control. [Generic recovery](docs/GENERIC.md#read-status-and-power) also needs a fresh connector status. An open session can show **On · 0 W** while the vehicle waits. See [session recovery](docs/MONITORING.md#when-the-wallbox-resumes-a-session).
+
+**With the car unplugged** and the charger reporting **Available**, tapping **On** on the Matter outlet can briefly show On before it returns to **Off**. The tap does not schedule a charge. [How unplugged taps work](docs/MONITORING.md#when-the-car-is-unplugged).
 
 **For unattended plug-ins, keep the TeltoCharge child bridge running and connected to the wallbox.** Check that your car starts charging as expected before relying on it overnight. The car controls its timer. A scheduled wake remains untested. [What happens during an outage](#will-the-car-charge-if-homebridge-is-down).
 
@@ -230,6 +232,7 @@ The 0.3.0 test suite includes synthetic OCPP clients with different authorizatio
 
 | Configuration | Evidence | Limits |
 | --- | --- | --- |
+| EVC121 and Homebridge 2.6.0 · 0.3.4-preview.1 | With the car unplugged, a Matter On tap returned to Off without a No Response error. The connector stayed Available and no session opened. | One live tap. Home briefly displayed On. The delay can vary by controller. |
 | EVC121 and Homebridge 2.5.1 · 0.3.0-preview.1 | The existing Matter child recovered its paused session and Stop availability after an upgrade from 0.2.2. All six measurements returned. Apple Home showed On at 0 W after reopening. | No Start or Stop was sent. This used the TeltoCharge profile. The generic profile has simulator coverage only. |
 | EVC121 firmware 1.16.6 and Homebridge 2.5.1 · 0.2.2-preview.14 | The paired Matter child restarted and recovered the open session on the same cable. Home ended it, opened two more sessions with distinct IDs and ended both. The tile showed On before the first 0 W reading arrived. | The vehicle was waiting. This verified session control at zero power. The station supplied the next status quickly after Stop. Longer delays after Stop were tested in simulation. |
 | Same build and hardware · overnight reconnects | After the wallbox declined all three status requests and a meter request, its regular meter reports restored the same session and Stop without unplugging. On one connection, the wallbox went about an hour without a connector status report. | The meter reported 0 W. Home could still show On while Stop was unavailable. No overnight commands were sent. [Check whether Stop is available](docs/MONITORING.md#when-the-wallbox-resumes-a-session). |
