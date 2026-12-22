@@ -8,3 +8,5 @@ Keep changes focused on charging status and manual session control. Preserve the
 4. Describe which results came from the simulator, Homebridge libraries, a live installation or a supervised physical test. Keep live access and charger credentials out of CI. See [Security](SECURITY.md) for reporting sensitive issues.
 
 Changes to repository visibility, publication, live bridge configuration and charging tests are separate decisions.
+
+Maintainers must follow the [npm release procedure](docs/RELEASING.md) before any upload. The offline release check verifies both the reviewed archive and the metadata npm generates. Use the guarded directory workflow for an approved release. Passing a tarball to npm can disclose local paths even when its contents are clean.

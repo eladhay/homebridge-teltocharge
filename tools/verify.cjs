@@ -14,29 +14,26 @@ const lock = require('../package-lock.json')
 const schema = require('../config.schema.json')
 const {distribution,checkReleaseFiles}=require('./distribution.cjs')
 const host = resolve(process.env.HOMEBRIDGE_ROOT || '/usr/local/lib/node_modules/homebridge')
-const allow = [
-  'package.json', 'config.schema.json', 'index.js', 'README.md', 'LICENSE', 'demo/TeltoCharge.html',
-  'lib/server.js','lib/monitor.js','lib/meters.js','lib/measurements.js','lib/matter.js', 'lib/simulator.js', 'lib/station.js', 'lib/native.js',
-  'lib/diagnostics.js','lib/logging.js','lib/paused.js','lib/hoobs.js','tools/hoobs-setup.cjs','docs/HOOBS.md',
-  'lib/certificates.js','lib/commission.js','lib/onboarding.js','lib/recovery.js','lib/setup.js','lib/import-registration.js','lib/profile.js',
-  'homebridge-ui/server.js','homebridge-ui/public/index.html','homebridge-ui/public/setup.css',
-  'homebridge-ui/public/editor.js',
-  ...['welcome','bridge','security','save','phone','checks','access','home','mobile','dark','hoobs','monitor','monitor-mobile','reconnect',
-    'generic','generic-wizard','generic-format','generic-result','generic-connection','generic-monitor']
-    .map(s=>'docs/images/setup-'+s+'.png'),
-  'SECURITY.md','DEVELOPMENT.md','CHANGELOG.md','docs/INSTALL.md','docs/MONITORING.md','docs/GENERIC.md',
-  'docs/images/preview.png','docs/images/charging.png'
-]
-const wsFiles = [
-  'LICENSE', 'README.md', 'package.json', 'index.js', 'browser.js', 'wrapper.mjs',
-  'lib/buffer-util.js', 'lib/constants.js', 'lib/event-target.js', 'lib/extension.js',
-  'lib/limiter.js', 'lib/permessage-deflate.js', 'lib/receiver.js', 'lib/sender.js',
-  'lib/stream.js', 'lib/subprotocol.js', 'lib/validation.js', 'lib/websocket-server.js',
-  'lib/websocket.js'
-].map(name=>'node_modules/ws/'+name)
-const uiFiles=['LICENSE','README.md','package.json','dist/ui.d.ts',
-  ...['index','server','ui.interface','ui.mock'].flatMap(s=>['d.ts','js','js.map'].map(ext=>'dist/'+s+'.'+ext)),
-  'dist/ui.js','dist/ui.js.map'].map(name=>'node_modules/@homebridge/plugin-ui-utils/'+name)
+const releaseFiles = require('./release-files.cjs')
+const {assertArchive, assertSafeMetadata} = require('./npm-metadata.cjs')
+
+// Ordinary host checks work across the support matrix. Release verification
+// additionally requires the pinned client and an independently reviewed SRI.
+const args = process.argv.slice(2)
+const release = args.length === 4 && args[0] === '--release'
+if (args.length && !release) {
+  console.error('Expected --release <npm executable> <reviewed archive> <reviewed SHA-512 SRI>')
+  process.exit(1)
+}
+if (release) {
+  try {
+    const {preflight} = require('./npm-preflight.cjs')
+    console.log(JSON.stringify(preflight(args[1], args[2], args[3])))
+  } catch (error) {
+    console.error(error.message)
+    process.exit(1)
+  }
+}
 
 function verify(tmp) {
   const env = {PATH:process.env.PATH, HOME:tmp, TMPDIR:tmp, HOMEBRIDGE_ROOT:host,
@@ -44,9 +41,18 @@ function verify(tmp) {
   const node = (args,extra={})=>execFileSync(process.execPath,args,{
     cwd:root,env:{...env,...extra},timeout:90000,stdio:'inherit'
   })
-  const npm = (...args)=>execFileSync('npm',[...args,'--offline','--no-audit','--no-fund',
+  const npm = (...cmd)=>execFileSync(release ? process.execPath : 'npm',[
+    ...(release ? [realpathSync(args[1])] : []),...cmd,'--offline','--no-audit','--no-fund',
     '--ignore-scripts','--no-update-notifier'],{cwd:tmp,env,encoding:'utf8',timeout:45000})
   const locked = lock.packages['node_modules/ws']
+  try {
+    assertSafeMetadata(manifest)
+    assertSafeMetadata({readme:readFileSync(join(root,'README.md'),'utf8')})
+  } catch {
+    console.error('Blocked unsafe or unverifiable package metadata or README')
+    process.exitCode = 1
+    return
+  }
   const kind=distribution(manifest)
   assert.equal(lock.name,manifest.name)
   assert.equal(lock.packages[''].name,manifest.name)
@@ -122,11 +128,12 @@ function verify(tmp) {
   assert.equal(pack.name,manifest.name)
   assert.equal(pack.version,manifest.version)
   assert.deepEqual(pack.bundled.sort(),manifest.bundleDependencies)
-  assert.deepEqual(pack.files.map(f=>f.path).sort(),[...allow,...wsFiles,...uiFiles].sort())
+  assert.deepEqual(pack.files.map(f=>f.path).sort(),releaseFiles)
   if (kind==='release') checkReleaseFiles(pack.files)
   const tarball = join(tmp,pack.filename)
   const integrity = 'sha512-'+createHash('sha512').update(readFileSync(tarball)).digest('base64')
   assert.equal(integrity,pack.integrity)
+  if (release) assertArchive(readFileSync(args[2]), readFileSync(tarball), args[3])
   npm('install','--no-save','--engine-strict','--prefix',tmp,tarball)
   const installed = join(tmp,'node_modules',manifest.name)
   assert.equal(realpathSync(installed),installed)
@@ -142,7 +149,8 @@ function verify(tmp) {
   console.log('Installed plugin tests via Homebridge PluginManager')
   node(['--test',...packedTests],{TELTO_PACKAGE:installed})
   console.log(JSON.stringify({verified:pack.id,kind,files:pack.files.length,integrity,
-    offlineInstall:true,homebridge:require(join(host,'package.json')).version}))
+    offlineInstall:true,homebridge:require(join(host,'package.json')).version,
+    ...(release ? {releaseMetadataVerified:true} : {})}))
 }
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(),'telto-verify-')))
