@@ -100,6 +100,8 @@ function verify(tmp) {
     'test/matter-runtime.test.cjs','test/matter-controller.test.cjs','test/matter.test.cjs','test/meters.test.cjs','test/meters-reporting.test.cjs','test/editor-monitor.test.cjs',
     'test/start-restart-wire.test.cjs','test/native-wire.test.cjs','test/certificate-expiry.test.cjs',
     'test/session-mismatch-wire.test.cjs','test/session-display.test.cjs',
+    'test/decision-trace.test.cjs','test/ordered-session-wire.test.cjs',
+    'test/stream-order.test.cjs','test/paused-observation.test.cjs',
     'test/paused.test.cjs','test/pause-gaps.test.cjs','test/paused-home.test.cjs',
     'test/audit-telemetry.test.cjs','test/station-binding.test.cjs','test/import-registration.test.cjs','test/one-charger.test.cjs',
     'test/native-permit-fresh.test.cjs','test/late-preparing.test.cjs',

@@ -221,6 +221,37 @@ test('Manual control needs an aligned child, fresh authenticated identity and a 
   assert.equal(revoked.mode,'inspect')
 })
 
+test('Reapplying unchanged access keeps the exact binding and prior denial after all checks',t=>{
+  const {call,start,writeHost,storage,publish,state,file}=fixture(t)
+  start()
+  publish({})
+  const args={...grant,...native}
+  call('/configure',args)
+  const manual={...plugin,mode:'manual'}
+  writeHost(ui,manual)
+  publish({})
+  const live=readBinding(storage,manual)
+  const deniedStart={id:701,t:Date.now(),key:'a'.repeat(64)}
+  live.recovery.saveRefusal(deniedStart)
+  const before=fs.readFileSync(file('connection.json'))
+  const original=state()
+  denied('CONSENT',()=>call('/configure',{...args,allowCableAccess:false}))
+  denied('INVALID_FLAGS',()=>call('/configure',{...args,allowWaitingStart:0}))
+  const saved=call('/configure',{...args,allowWaitingStart:false})
+  assert.equal(saved.revision,original.revision)
+  assert.deepEqual(fs.readFileSync(file('connection.json')),before)
+  assert.ok(live.bindingCurrent())
+  const next=readBinding(storage,manual).recovery
+  assert.deepEqual(next.checkedRefusal(),deniedStart)
+  next.saveRefusal({...deniedStart,id:702})
+  assert.equal(next.checkedRefusal().id,702)
+  denied('RESTORE',()=>call('/configure',{...args,allowDefaultId:false}))
+  const changed=call('/configure',{...args,allowDefaultId:false,restoreReviewed:true})
+  assert.notEqual(changed.revision,original.revision)
+  assert.equal(changed.allowDefaultId,false)
+  assert.equal(live.bindingCurrent(),false)
+})
+
 test('Native permissions never issue a charger change without a separate, verified request',t=>{
   const {start,call,state,publish,writeHost,file,storage}=fixture(t)
   start()

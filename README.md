@@ -5,7 +5,7 @@
 
 See a charging session in Apple Home and request Start or Stop from one outlet. One wallbox connects to Homebridge over your home network using OCPP 1.6J. The plugin needs no vehicle login, cloud service, Bluetooth adapter on the server or separate gateway.
 
-**0.3.2** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
+**0.3.3** · [Release notes](CHANGELOG.md) · [Live monitoring and Matter](docs/MONITORING.md) · [Setup and recovery](docs/INSTALL.md) · [Security](SECURITY.md) · [Development](DEVELOPMENT.md) · [HOOBS lab notes · unsupported](docs/HOOBS.md)
 
 **Existing owners can keep their setup.** The display name changed. The package remains `homebridge-teltocharge`, the platform is still `TeltoCharge` and the accessory identities stay the same. Keep your child bridge, settings and pairings. The public 0.2.2 installer does not include the experimental profile.
 
@@ -35,7 +35,7 @@ See the [model notes and sources](docs/GENERIC.md#charger-examples) for firmware
 
 Already using the HomeKit outlet? Keep your pairing. **Live monitoring** and **Matter** are both off by default. Enable monitoring to see six readings in Plugin Config with your existing bridge. Pair the optional Matter outlet separately to show power in compatible apps such as Apple Home.
 
-On a reconnect the EVC121 can resume with meter reports before sending status. The bridge can use repeated fresh reports for one transaction to restore control. [Generic recovery](docs/GENERIC.md#read-status-and-power) also needs a fresh connector status. An open session can show **On · 0 W** while the vehicle waits. See [session recovery](docs/MONITORING.md#when-the-wallbox-resumes-a-session).
+On a reconnect the EVC121 can send status first, send meter reports first or skip a status update. In Default ID mode the bridge can use repeated fresh readings for one transaction to restore control. [Generic recovery](docs/GENERIC.md#read-status-and-power) also needs a fresh connector status. An open session can show **On · 0 W** while the vehicle waits. See [session recovery](docs/MONITORING.md#when-the-wallbox-resumes-a-session).
 
 **For unattended plug-ins, keep the TeltoCharge child bridge running and connected to the wallbox.** Check that your car starts charging as expected before relying on it overnight. The car controls its timer. A scheduled wake remains untested. [What happens during an outage](#will-the-car-charge-if-homebridge-is-down).
 

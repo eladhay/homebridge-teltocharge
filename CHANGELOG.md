@@ -1,5 +1,12 @@
 # Changes
 
+## 0.3.3
+
+- Recover a TeltoCharge Default ID session from a consistent series of live readings even if the status arrives first, comes from the previous connection, or never arrives. Recovery works after a pause without requiring a previous Stop on this cable.
+- Keep Home informed while confirming the session. A reported load can stay visible after an inconclusive Stop. New evidence can restore Stop for the same session without replaying a command.
+- Recheck stored exclusions before sending Stop to a recovered meter ID. Retain up to eight recent decision changes for local troubleshooting, without logging transaction IDs, tags or readings.
+- Keep session recovery working when you save the same Access settings again after the charger received a declined Start.
+
 ## 0.3.2
 
 - The Donate heart in Homebridge UI and the Sponsor button on GitHub now offer GitHub Sponsors and Ko-fi alongside PayPal. Contributions remain optional. Charger controls, settings and pairing are unchanged.

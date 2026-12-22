@@ -1,6 +1,6 @@
 # Installation and recovery
 
-Version 0.3.2 uses the new display name **TeltoCharge – OCPP EV Charger**. Existing EVC121 installations use their saved settings automatically. Keep the same child bridge and storage. For a new station from another vendor, check the [experimental generic profile](GENERIC.md) first. The Teltonika phone, authorization, reporting and registration import instructions apply only to the EVC121.
+Version 0.3.3 uses the new display name **TeltoCharge – OCPP EV Charger**. Existing EVC121 installations use their saved settings automatically. Keep the same child bridge and storage. For a new station from another vendor, check the [experimental generic profile](GENERIC.md) first. The Teltonika phone, authorization, reporting and registration import instructions apply only to the EVC121.
 
 Use the [illustrated walkthrough](../README.md#connect-a-real-charger) for the normal setup. This guide covers host preparation, existing installations, connection problems and recovery. The current target is one Teltonika EVC121 on Homebridge. Keep the vehicle unplugged until inspection is complete.
 
@@ -31,7 +31,7 @@ The wizard checks file ownership and Unix permissions as soon as you open it. Us
 If the UI manages your plugins, skip this section. For a manually managed server, check that `npm root -g` under the service installation points to the directory Homebridge actually searches. Use the account authorized to manage that installation. Install one copy only.
 
 ```sh
-npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.3.2
+npm install --global --engine-strict --ignore-scripts homebridge-teltocharge@0.3.3
 npm list --global --depth=0 homebridge-teltocharge
 ```
 
@@ -133,6 +133,8 @@ Start with **Plugin Config → Checks** for the current connection and session. 
 
 - **Session start confirmed** and **Session stop confirmed** mark transaction events. Check actual power in the car or live monitor. If a command is unconfirmed, check the vehicle before another tap.
 - A repeated refusal or connection warning appears on the first occurrence. Further occurrences of the same kind within five minutes are counted. If the condition occurs again after that window, the next message includes the suppressed count. There is no periodic summary. Certificate reminders, command failures and confirmed session changes keep their own messages.
+- The local status file keeps up to eight recent decision changes under `link.decisions` in `teltocharge/live.json`. These entries contain a time, an action and a reason. Identical consecutive decisions are grouped. Check them locally if the station reports a session that Home cannot control. Keep the full file private.
+- A `storage` decision can indicate a damaged record or a refusal saved under different connection settings. A settings rewrite or certificate change can invalidate that evidence. The bridge will withhold a Stop based on an inferred ID in this case. Keep the private records intact and check the car directly. An ordinary plugin upgrade does not rewrite the connection settings.
 - A sustained Matter publication failure produces a warning. If the host also rejects clearing old readings, a separate warning covers all affected fields. **Matter state updates resumed** means the bridge verified a subsequent update. Check the display on your controller separately.
 - For a specific issue, enable Homebridge debug logging temporarily and reproduce it once if safe. Debug adds probe replies, status transitions, mode checks and heartbeat timing. Turn debug off afterwards. Share only the relevant lines after removing identifiers, addresses, codes and credentials. Logs can include other accessories.
 

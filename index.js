@@ -143,7 +143,11 @@ module.exports=function register(api) {
             ' unsupported. Station returned '+error.reason+'. No automatic retry.')
           if (error.message==='unconfirmed') hapLog.warn('No command sent. Check connector and session status.','no-command')
           if (error.message==='busy') throw new HapStatusError(H.RESOURCE_BUSY)
-          if (['unsupported','rejected','unconfirmed'].includes(error.message) && station.read().inUse!==null) {
+          const latest=station.read()
+          const denied=['unsupported','rejected','unconfirmed'].includes(error.message) && latest.inUse!==null
+          const stillCharging=error.message==='unknown' && !value && latest.status==='Charging' &&
+            latest.inUse===true && homeValue(latest,'on')===true
+          if (denied || stillCharging) {
             // HAP caches the write error on the characteristic. Restore only
             // a current reading after HAP delivers the failed write to Home.
             setImmediate(()=>{
@@ -151,7 +155,7 @@ module.exports=function register(api) {
               const current=station.read()
               if (!current.pending) refresh(current)
             })
-            throw new HapStatusError(H.NOT_ALLOWED_IN_CURRENT_STATE)
+            if (denied) throw new HapStatusError(H.NOT_ALLOWED_IN_CURRENT_STATE)
           }
           throw unavailable()
         }

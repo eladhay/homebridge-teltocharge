@@ -1,6 +1,6 @@
 # Generic OCPP 1.6J · experimental
 
-Use this guide for a **new, single-connector station** in version 0.3.2. Only simulated chargers have exercised this profile. A manufacturer’s OCPP logo alone cannot establish compatibility. The EVC121 has its own [setup guide](../README.md#connect-a-real-charger).
+Use this guide for a **new, single-connector station** in version 0.3.3. Only simulated chargers have exercised this profile. A manufacturer’s OCPP logo alone cannot establish compatibility. The EVC121 has its own [setup guide](../README.md#connect-a-real-charger).
 
 Existing TeltoCharge owners can upgrade without rerunning setup. The plugin keeps the current profile, outlet and child bridge. It never selects another profile from a charger’s messages. The generic option appears only before creating credentials.
 
@@ -88,7 +88,7 @@ The following domestic models lack a confirmed path to this listener in the cite
 
 ## 1 · Create the profile
 
-1. Use a separate test installation with version 0.3.2, an authenticated Homebridge UI and a [verified backup](INSTALL.md#prepare-a-backup). Keep the car unplugged. Leave vehicle schedules, current limits and load management unchanged.
+1. Use a separate test installation with version 0.3.3, an authenticated Homebridge UI and a [verified backup](INSTALL.md#prepare-a-backup). Keep the car unplugged. Leave vehicle schedules, current limits and load management unchanged.
 2. Open **Plugins → TeltoCharge – OCPP EV Charger → Plugin Config → Start setup**. In **Bridge**, choose **Generic OCPP 1.6J · Experimental**. Complete the [compatibility questions](#will-my-charger-work) and select **Continue to setup** if the requirements match. If the editor opens an existing station, keep it intact. Do not change its private files to select another profile.
 3. Select the private address and port. Enter vendor and model exactly as sent at boot, including case and internal spaces. Each takes 1–20 printable ASCII characters with no leading or trailing spaces. The charge point identity and serial each take 1–25 letters, digits, hyphens or underscores. The identity is also the HTTP Basic username.
 4. Choose **Review security**. Confirm the password format chosen in question 3. Read the inspection warning and the separate experimental consent. Creating credentials writes private files immediately. Save the password privately, download the public PEM and save **Inspect** to Homebridge. Follow the editor’s instructions to start the [dedicated child bridge](INSTALL.md#configure-the-child-bridge).
