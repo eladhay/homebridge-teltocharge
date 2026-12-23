@@ -113,7 +113,29 @@ test('See a timeout, immediate reconnect, rejected upgrade and TLS failure witho
   assert.equal(state.link.counts.accepted,2)
 })
 
-const {connectionHistory,cleanHistory}=require(join(source,'lib/diagnostics'))
+const {connectionHistory,cleanHistory,socketDetail}=require(join(source,'lib/diagnostics'))
+test('A WebSocket failure adds only a fixed receiver category to the existing warning',()=>{
+  for(const [category,codes] of [
+    ['reserved bits',['UNEXPECTED_RSV_1','UNEXPECTED_RSV_2_3']],
+    ['frame type',['INVALID_OPCODE']],
+    ['control frame',['EXPECTED_FIN','INVALID_CONTROL_PAYLOAD_LENGTH']],
+    ['frame masking',['EXPECTED_MASK','UNEXPECTED_MASK']],
+    ['payload length',['UNSUPPORTED_DATA_PAYLOAD_LENGTH','UNSUPPORTED_MESSAGE_LENGTH']],
+    ['buffer limit',['TOO_MANY_BUFFERED_PARTS']],
+    ['close code',['INVALID_CLOSE_CODE']],
+    ['text encoding',['INVALID_UTF8']]
+  ]){
+    for(const code of codes){
+      const e=Object.assign(new Error('PRIVATE'),{code:'WS_ERR_'+code})
+      assert.equal(socketDetail(e),category)
+    }
+  }
+  for(const code of ['PRIVATE','__proto__','WS_ERR_INVALID_UTF8 PRIVATE','ECONNRESET',null,
+    {toString(){throw new Error('never stringify unknown codes')}}])
+    assert.equal(socketDetail({code,message:'PRIVATE',reason:'PRIVATE'}),'')
+  assert.equal(socketDetail(),'')
+})
+
 test('Local connection history uses fixed event names only, independent of OCPP input and control',()=>{
   const link=connectionHistory()
   const calls=link.socket()

@@ -144,7 +144,7 @@ module.exports=function register(api) {
           if (error.message==='unconfirmed') hapLog.warn('No command sent. Check connector and session status.','no-command')
           if (error.message==='busy') throw new HapStatusError(H.RESOURCE_BUSY)
           const latest=station.read()
-          const denied=['unsupported','rejected','unconfirmed'].includes(error.message) && latest.inUse!==null
+          const denied=['unsupported','rejected','unconfirmed'].includes(error.message) && homeValue(latest,'inUse')!==null
           const stillCharging=error.message==='unknown' && !value && latest.status==='Charging' &&
             latest.inUse===true && homeValue(latest,'on')===true
           if (denied || stillCharging) {

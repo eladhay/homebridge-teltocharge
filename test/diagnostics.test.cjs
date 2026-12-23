@@ -236,6 +236,45 @@ test('Recovery probes ask for fresh status and meters on a bounded schedule with
   assert.equal(frames.filter(f=>f[3].requestedMessage==='MeterValues').length,3)
   assert.deepEqual(poll.settings,empty)
 })
+test('An outstanding pong defers recovery retries without losing, reordering or bunching a pair',()=>{
+  const {station,tick,boot,frames}=fixture()
+  station.resumed=station.needsRecovery=true
+  station.issued={id:1}
+  station.last={status:'SuspendedEV',timestamp:base,at:0}
+  boot()
+  const sent=[]
+  for(let second=1;second<=35;second++){
+    const count=frames.length
+    tick(1000,{pendingPong:second<12 || (second>12 && second<16)})
+    assert.ok(frames.length-count<=1)
+    if(frames.length===count)continue
+    const [,,action,p]=frames.at(-1)
+    if(action==='GetConfiguration')continue
+    assert.equal(action,'TriggerMessage')
+    sent.push([second,p.requestedMessage])
+  }
+  assert.deepEqual(sent,[[1,'MeterValues'],[12,'StatusNotification'],[16,'MeterValues'],
+    [21,'StatusNotification'],[22,'MeterValues']])
+  assert.equal(station.transaction,undefined)
+  assert.equal(connectorAt(station),base)
+})
+test('A resolved session discards deferred retries. Post-Stop status keeps priority over a ping',()=>{
+  const {station,tick,boot,frames}=fixture()
+  station.resumed=station.needsRecovery=true
+  station.issued={id:1}
+  station.last={status:'Charging',timestamp:base,at:0}
+  boot()
+  tick(1000)
+  tick(4000,{pendingPong:true})
+  station.needsRecovery=false
+  station.transaction=station.issued
+  tick(11000)
+  assert.deepEqual(frames.filter(f=>f[2]==='TriggerMessage').map(f=>f[3].requestedMessage),['MeterValues'])
+  station.pending={type:'stop'}
+  station.last=station.transaction=undefined
+  tick(1000,{stopped:true,pendingPong:true})
+  assert.deepEqual(frames.at(-1).slice(2),['TriggerMessage',{requestedMessage:'StatusNotification',connectorId:1}])
+})
 test('Fresh status is requested while waiting for a cable or an idle setup, never credited by a trigger reply',()=>{
   const {station,poll,frames,tick,boot}=fixture()
   boot();station.last={status:'Available',at:0,timestamp:base}
@@ -263,6 +302,15 @@ function delayedPause(log){
   return {...f,state,status}
 }
 
+test('A waiting pong defers the optional recheck without spending it or moving ordinary refresh',()=>{
+  const {tick,status}=delayedPause()
+  tick(15000,{pendingPong:true})
+  assert.equal(status().length,2)
+  tick(1000)
+  assert.equal(status().length,3)
+  tick(39000,{pendingPong:true})
+  assert.equal(status().length,4)
+})
 test('One missed pause report gets one extra read before the 90-second Start limit',()=>{
   const {poll,station,frames,tick,status}=delayedPause()
   tick(14999)
@@ -499,6 +547,19 @@ for(const [name,result,word] of [
     assert.equal(station.last,undefined)
   })
 }
+test('A pending pong preserves the initial connector fallback before write suspension',()=>{
+  const {tick,station,frames,boot}=fixture()
+  station.resumed=true
+  boot()
+  tick(5000,{pendingPong:true})
+  assert.equal(frames.length,1)
+  assert.equal(frames[0][3].connectorId,1)
+  tick(11999,{pendingPong:true})
+  assert.equal(frames.length,1)
+  tick(1,{pendingPong:true})
+  assert.deepEqual(frames[1].slice(2),['TriggerMessage',{requestedMessage:'StatusNotification'}])
+  assert.equal(station.last,undefined)
+})
 test('Initial status fallback respects other operations and stops on a real report',()=>{
   for(const block of ['transportUncertain','pending','meterBusy','waitingForCable','busy','stopped']){
     const {tick,station,frames,poll,primary}=returningProbe()

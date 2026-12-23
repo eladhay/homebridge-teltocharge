@@ -444,6 +444,59 @@ test('Access explains that Default ID can allow another session on the same cabl
   }
 })
 
+test('Timeout diagnostics distinguish replies, inbound traffic and timer lag without changing Home controls',async()=>{
+  const {current,node,checks,poll}=await modal()
+  const stages=['pongDelayed','pongRecovered','timeoutQuiet','timeoutTraffic','timeoutTimerLag','timeoutLatePong','quietWait','quietReturn']
+  const link={since:now-60000,counts:{quietWait:5,quietReturn:4,timeout:3,timeoutQuiet:2,timeoutTraffic:1,timeoutTimerLag:1,timeoutLatePong:1},
+    events:stages.map(stage=>({stage,at:now}))}
+  current.live.link=link
+  await poll()
+  const history=()=>text(node('link-body').html)
+  for(const label of ['WebSocket pong delayed','WebSocket pong recovered','No data since ping','Data after ping',
+      'Timer lag at timeout','Pong processed too late','Waiting for a delayed session reply',
+      'Session socket replied after 30 seconds'])assert.ok(history().includes(label),label)
+  link.events=Array.from({length:32},()=>({stage:'heartbeat',at:now}))
+  await poll()
+  assert.match(history(),/WebSocket timeouts 3 · With data 1 · Without data 2/)
+  assert.match(history(),/Timer lag 1 · Late pong 1/)
+  assert.match(history(),/Extra waits 5 · Late recoveries 4/)
+  link.counts.quietReturn='PRIVATE'
+  link.counts.timeoutTimerLag='PRIVATE'
+  link.counts.timeoutLatePong='<script>'
+  await poll()
+  assert.doesNotMatch(node('link-body').html,/PRIVATE|<script>|<button/)
+  assert.match(checks(),/Stop available/)
+})
+
+test('Authenticated replacements are separate from timeouts in listener history',async()=>{
+  const {current,node,poll}=await modal()
+  current.live.link={since:now-30000,counts:{replaced:2},events:[{stage:'replaced',at:now}]}
+  await poll()
+  const history=text(node('link-body').html)
+  assert.match(history,/Authenticated connection replaced a stalled link/)
+  assert.match(history,/Authenticated replacements 2/)
+  assert.doesNotMatch(history,/WebSocket timeouts/)
+})
+
+test('WebSocket receiver counters outlast recent events and expose only local categories',async()=>{
+  const {current,node,checks,poll}=await modal()
+  const counts={frameContinuation:3,frameSequence:2,frameReserved:1,frameOther:0}
+  const link={since:now-30000,counts,events:Object.keys(counts).map(stage=>({stage,at:now}))}
+  current.live.link=link
+  await poll()
+  const history=()=>text(node('link-body').html)
+  assert.match(history(),/Unexpected WebSocket continuation/)
+  assert.match(history(),/Interrupted WebSocket fragments/)
+  assert.match(history(),/Reserved WebSocket opcode/)
+  assert.match(history(),/Unrecognized WebSocket frame type/)
+  link.events=[{stage:'PRIVATE',at:now}]
+  link.counts.frameOther='<script>'
+  await poll()
+  assert.match(history(),/Unexpected continuation 3 · Interrupted fragments 2 · Reserved opcode 1 · Other —/)
+  assert.doesNotMatch(node('link-body').html,/PRIVATE|<script>|<button/)
+  assert.match(checks(),/Stop available/)
+})
+
 test('Only local labels, bounded counts and in-window dates appear in the listener history',async()=>{
   const {current,node,checks,poll,advance,fire}=await modal()
   const unsafe='<em>PRIVATE</em>'

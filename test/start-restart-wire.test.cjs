@@ -69,8 +69,9 @@ function defaultIdWire(t,now) {
     server=openServer({...binding,port:0,now},()=>{},
       {info:record,warn:record,error:record,debug:line=>logs.push(line)})
     const port=await server.ready
-    ws=new WebSocket('wss://127.0.0.1:'+port+'/ocpp/'+identity,'ocpp1.6',
-      {ca,auth:identity+':'+password,handshakeTimeout:3000,autoPong})
+    connect.peer=(secret=password)=>new WebSocket('wss://127.0.0.1:'+port+'/ocpp/'+identity,'ocpp1.6',
+      {ca,auth:identity+':'+secret,handshakeTimeout:3000,autoPong})
+    ws=connect.peer()
     await once(ws,'open')
     inbox=on(ws,'message',{signal:AbortSignal.timeout(10000)})
     return server.station
@@ -155,12 +156,15 @@ for(const [replyAt,name] of [
       assert.equal(station.read().canStart,!!replyAt)
       const live=JSON.parse(fs.readFileSync(join(wire.dir,'live.json'),'utf8'))
       assert.equal(live.uncertain,!replyAt,'Configuration requires a responsive transport')
+      assert.equal(live.link.counts.pongDelayed,1)
+      assert.equal(live.link.counts.pongRecovered,replyAt===30?1:undefined)
       assert.equal(station.read().uncertain,false,'A heartbeat delay cannot alter the session evidence')
       assert.equal(station.verified,true)
     }
     if(replyAt===null){
       await assert.rejects(station.write(true),/unconfirmed/)
-      // A mismatched pong and solicited read replies cannot clear the lock.
+      // Neither a mismatched pong nor a connector report clears the lock.
+      const before=requests.length
       socket.pong('UNRELATED')
       await call('StatusNotification',{connectorId:1,status:'Available',errorCode:'NoError'})
       await until(43)
@@ -168,14 +172,20 @@ for(const [replyAt,name] of [
       await until(44)
       assert.equal(station.read().canStart,false)
       assert.equal(station.verified,true)
-      assert.ok(requests.includes('TriggerMessage'))
+      assert.equal(requests.length,before,'No optional polls during heartbeat suspension')
       assert.equal(timeouts(),0)
       const closed=once(socket,'close')
       tick()
       await closed
       assert.deepEqual(pings,[15,23,30])
       assert.equal(timeouts(),1)
-      assert.ok(logs.includes('WebSocket heartbeat expired (ping 30s+, previous pong none, status reply <15s, inbound <15s).'))
+      const {counts}=JSON.parse(fs.readFileSync(join(wire.dir,'live.json'),'utf8')).link
+      assert.equal(counts.timeout,1)
+      assert.equal(counts.timeoutTraffic,1,'OCPP messages arrived without a qualifying pong')
+      assert.equal(counts.timeoutQuiet,undefined)
+      assert.equal(counts.timeoutTimerLag,undefined)
+      assert.equal(counts.timeoutLatePong,undefined)
+      assert.ok(logs.includes('WebSocket heartbeat expired (ping 30s+, previous pong none, status reply none, inbound <15s).'))
       assert.ok(logs.every(l=>!l.includes('UNRELATED')))
       assert.equal(station.verified,false)
     }else{
@@ -218,6 +228,11 @@ for(const silent of [true,false]){
     assert.equal(s.verified,false)
     assert.equal(logs.at(-1),'OCPP connection closed: '+(silent?'heartbeat timeout':'message processing failed')+'.')
     assert.ok(logs.every(l=>!l.includes('INVALID-JSON')))
+    const {counts}=JSON.parse(fs.readFileSync(join(wire.dir,'live.json'),'utf8')).link
+    assert.equal(counts.timeoutQuiet,silent?1:undefined)
+    assert.equal(counts.timeoutTraffic,undefined)
+    assert.equal(counts.timeoutTimerLag,undefined)
+    assert.equal(counts.timeoutLatePong,undefined)
   })
 }
 
@@ -261,6 +276,11 @@ for(const first of ['write','message','tick']){
     assert.equal(s.verified,false)
     assert.equal(logs.at(-1),'OCPP connection closed: heartbeat timeout.')
     assert.ok(!logs.some(l=>l.startsWith('WebSocket heartbeat recovered')))
+    const {counts}=JSON.parse(fs.readFileSync(join(wire.dir,'live.json'),'utf8')).link
+    assert.equal(counts.timeoutTraffic,1)
+    assert.equal(counts.timeoutTimerLag,1)
+    assert.equal(counts.timeoutLatePong,1)
+    assert.equal(counts.pongRecovered,undefined)
   })
 }
 
@@ -941,3 +961,478 @@ for(const outcome of ['reply','error','unanswered Stop','revoked','cancelled','d
     assert.ok(!s.pending)
   })
 }
+
+// The server pings at t=15. Keep the data path silent across the original
+// t=45 deadline, without mocking the TLS socket, the station or its journal.
+for(const scenario of ['late pong','data then pong','no pong','data only','busy link','late timer',
+    'registration lost during wait','binding lost during wait','timer stalled during wait',
+    'new connection','upgrade before timer','bad credentials','revoked registration','new ping']){
+  test('One quiet interval for a verified session · '+scenario,{timeout:7000},async t=>{
+    let ms=0
+    const epoch=Date.now(),wire=defaultIdWire(t,()=>epoch+ms)
+    t.mock.timers.enable({apis:['setInterval']})
+    const s=await wire.connect({autoPong:false})
+    s.clock=()=>ms
+    const {socket,call,serial,ping,dir}=wire
+    const counts=()=>JSON.parse(fs.readFileSync(join(dir,'live.json'),'utf8')).link.counts
+    const pings=[],commands=[],reads=[]
+    socket.on('ping',()=>pings.push(ms))
+    socket.on('message',data=>{
+      const [type,,action]=JSON.parse(data.toString())
+      if(type===2)(['TriggerMessage','ExtendedTriggerMessage','GetConfiguration'].includes(action)?reads:commands).push(ms)
+    })
+    const advance=target=>{
+      while(ms+1000<=target){ms+=1000;t.mock.timers.tick(1000)}
+    }
+    await call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',chargePointSerialNumber:serial})
+    const status=state=>call('StatusNotification',{connectorId:1,status:state,errorCode:'NoError',timestamp:s.iso()})
+    await status('Preparing')
+    advance(1000)
+    await wire.next('mode')
+    const idTag='QUIET'
+    assert.equal((await call('Authorize',{idTag})).idTagInfo.status,'Accepted')
+    const tx=(await call('StartTransaction',{connectorId:1,idTag,meterStart:15,timestamp:s.iso()})).transactionId
+    await status('SuspendedEV')
+    assert.equal(s.read().canStop,true)
+    advance(14000)
+    await call('Heartbeat',{})
+    // next() answered the optional reads while waiting for the Heartbeat.
+    // Flush those replies before starting the deliberately silent interval.
+    await ping()
+    for(const target of [15000,23000,30000]){
+      advance(target)
+      await ping()
+    }
+    assert.equal(s.transportUncertain,true)
+    assert.equal(s.read().canStop,false)
+    assert.deepEqual(pings,[15000,23000,30000])
+    const before=reads.length
+    if(scenario==='busy link')await call('Heartbeat',{})
+    if(scenario==='revoked registration')s.enrolled=()=>false
+    const closed=once(socket,'close')
+    if(scenario==='late timer'){
+      ms=45000
+      socket.pong()
+    }else if(scenario==='upgrade before timer'){
+      advance(44000)
+      ms=45000
+    }else advance(45000)
+    if(['busy link','late timer','revoked registration'].includes(scenario)){
+      await closed
+      assert.equal(counts().timeout,1)
+      assert.equal(counts().quietWait,undefined)
+      assert.deepEqual(commands,[])
+      return
+    }
+    assert.equal(s.verified,true)
+    assert.equal(s.transportUncertain,true)
+    assert.equal(s.transaction.id,tx)
+    assert.equal(s.read().canStop,false)
+    if(scenario!=='upgrade before timer')await assert.rejects(s.write(false),/unconfirmed/)
+    if(scenario.endsWith('during wait')){
+      if(scenario==='registration lost during wait')s.enrolled=()=>false
+      else if(scenario==='binding lost during wait')s.bindingCurrent=()=>false
+      else ms=50000
+      socket.pong()
+      await closed
+      assert.equal(s.verified,false)
+      assert.equal(s.read().canStop,false)
+      assert.equal(counts().quietReturn,undefined)
+      assert.equal(counts().pongRecovered,undefined)
+      if(scenario==='timer stalled during wait')assert.equal(counts().timeoutTimerLag,1)
+      else assert.equal(counts().closed,1)
+      assert.deepEqual(commands,[])
+      return
+    }
+    if(scenario==='new connection' || scenario==='upgrade before timer'){
+      const peer=wire.connect.peer()
+      t.after(()=>peer.terminate())
+      await once(peer,'open')
+      await closed
+      assert.equal(counts().accepted,2)
+      assert.equal(counts().replaced,1)
+      for(const counter of ['timeout','timeoutQuiet','timeoutTraffic','closed','quietReturn'])
+        assert.equal(counts()[counter],undefined,counter)
+      assert.ok(!s.read().canStop)
+      assert.deepEqual(commands,[])
+      return
+    }
+    if(scenario==='bad credentials'){
+      const peer=wire.connect.peer('not-the-test-password')
+      t.after(()=>peer.terminate())
+      const [error]=await once(peer,'error')
+      assert.match(error.message,/403/)
+      assert.equal(socket.readyState,WebSocket.OPEN)
+    }
+    advance(50000)
+    socket.pong('wrong')
+    if(scenario.startsWith('data'))await call('Heartbeat',{})
+    await ping()
+    assert.equal(s.read().canStop,false)
+    advance(59000)
+    await ping()
+    assert.equal(s.transportUncertain,true)
+    assert.equal(counts().quietWait,1)
+    assert.equal(reads.length,before)
+    assert.deepEqual(commands,[])
+    assert.deepEqual(pings,[15000,23000,30000])
+    if(scenario==='no pong' || scenario==='data only'){
+      advance(60000)
+      await closed
+      assert.equal(counts().timeout,1)
+      assert.equal(counts().quietReturn,undefined)
+      assert.equal(counts()[scenario==='no pong'?'timeoutQuiet':'timeoutTraffic'],1)
+      assert.equal(s.read().canStop,false)
+      return
+    }
+    ms=59999
+    socket.pong()
+    await ping()
+    assert.equal(s.transportUncertain,false)
+    assert.equal(s.transaction.id,tx)
+    assert.equal(s.read().canStop,true)
+    assert.equal(counts().quietReturn,1)
+    assert.equal(counts().timeout,undefined)
+    assert.deepEqual(commands,[])
+    if(scenario==='new ping'){
+      // A new interval must not inherit any extra time from its predecessor.
+      ms=60000
+      t.mock.timers.tick(1000)
+      await ping()
+      assert.equal(pings.at(-1),60000)
+      await call('Heartbeat',{})
+      await ping()
+      advance(90000)
+      assert.equal(s.verified,false)
+      await closed
+      assert.equal(counts().timeoutTraffic,1)
+      assert.equal(counts().quietWait,1)
+    }
+  })
+}
+
+for(const scenario of ['no settings reply','one read reply','repeated reply','unrelated reply','heartbeat',
+    'registration lost','storage changed','no receipt','no pong','new connection','timer lag']){
+  test('Registered return with a delayed first pong · '+scenario,{timeout:7000},async t=>{
+    let ms=0
+    const epoch=Date.now(),wire=defaultIdWire(t,()=>epoch+ms)
+    t.mock.timers.enable({apis:['setInterval']})
+    const {call,connect,serial,dir,send,ping}=wire
+    await connect()
+    await call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',chargePointSerialNumber:serial})
+    await wire.disconnect()
+    const issued={id:175,t:epoch-80000,unsupportedStop:false}
+    if(scenario!=='no receipt')issued.receipt='1'.repeat(64)
+    const s=await connect({autoPong:false,issued})
+    s.clock=()=>ms
+    const {socket}=wire
+    const pings=[],queries=[]
+    socket.on('ping',()=>pings.push(ms))
+    socket.on('message',data=>{
+      const frame=JSON.parse(data.toString())
+      if(frame[0]===2)queries.push(frame)
+    })
+    const advance=to=>{
+      while(ms+1000<=to){ms+=1000;t.mock.timers.tick(1000)}
+    }
+    const counts=()=>JSON.parse(fs.readFileSync(join(dir,'live.json'),'utf8')).link.counts
+    await call('Heartbeat',{})
+    assert.ok(s.resumed && s.needsRecovery)
+    advance(15000)
+    await ping()
+    const read=queries.find(f=>f[3].requestedMessage==='StatusNotification')
+    assert.ok(read)
+    assert.ok(queries.some(f=>f[2]==='GetConfiguration'))
+    advance(18000)
+    const reply=[3,read[1],{status:'Accepted'}]
+    if(scenario==='one read reply' || scenario==='repeated reply')send(reply)
+    if(scenario==='repeated reply')send(reply)
+    if(scenario==='unrelated reply')send([3,'unrelated',{status:'Accepted'}])
+    if(scenario==='heartbeat'){
+      send([2,'incoming','Heartbeat',{}])
+    }
+    await ping()
+    advance(23000)
+    await ping()
+    advance(30000)
+    await ping()
+    assert.equal(s.transportUncertain,true)
+    assert.equal(s.read().canStop,false)
+    await assert.rejects(s.write(true),/unconfirmed/)
+    assert.deepEqual(pings,scenario==='no receipt'?[15000,23000,30000]:[15000,30000])
+    assert.ok(queries.every(f=>['GetConfiguration','TriggerMessage','ExtendedTriggerMessage'].includes(f[2])))
+    const before=queries.length
+    const closed=once(socket,'close')
+    if(scenario==='registration lost')s.recovery.recognition.forget()
+    advance(45000)
+    if(['registration lost','repeated reply','unrelated reply','heartbeat','no receipt'].includes(scenario)){
+      await closed
+      assert.equal(counts().timeout,1)
+      assert.equal(counts().quietWait,undefined)
+      return
+    }
+    if(scenario==='new connection'){
+      const peer=connect.peer()
+      t.after(()=>peer.terminate())
+      await once(peer,'open')
+      await closed
+      assert.equal(counts().accepted,2)
+      assert.equal(counts().replaced,1)
+      for(const counter of ['timeout','timeoutQuiet','timeoutTraffic','closed'])
+        assert.equal(counts()[counter],undefined,counter)
+      assert.equal(s.read().canStop,false)
+      return
+    }
+    advance(scenario==='timer lag'?60000:74000)
+    await ping()
+    assert.equal(s.transportUncertain,true)
+    assert.equal(counts().quietWait,1)
+    assert.equal(s.read().on,null)
+    assert.equal(queries.length,before)
+    assert.deepEqual(pings,[15000,30000])
+    if(scenario==='no pong' || scenario==='timer lag'){
+      if(scenario==='timer lag'){
+        // Simulate a five-second stall before a late socket callback.
+        ms+=5000
+        socket.pong()
+      }else advance(75000)
+      await closed
+      assert.equal(counts().timeout,1)
+      assert.equal(counts().quietReturn,undefined)
+      if(scenario==='timer lag')assert.equal(counts().timeoutTimerLag,1)
+      return
+    }
+    if(scenario==='storage changed'){
+      s.recovery.save({issued:null,stoppedAt:null,hold:false})
+      socket.pong()
+      await closed
+      assert.equal(counts().quietReturn,undefined)
+      assert.equal(s.read().canStop,false)
+      return
+    }
+    ms=74999
+    socket.pong()
+    await ping()
+    assert.equal(counts().quietReturn,1)
+    assert.equal(s.transportUncertain,false)
+    assert.equal(s.read().on,null)
+    assert.equal(s.read().canStart,false)
+    assert.equal(s.read().canStop,false)
+    assert.equal(s.issued.receipt,issued.receipt)
+    assert.equal(s.transaction,null)
+    advance(88000)
+    await ping()
+    assert.deepEqual(pings,[15000,30000])
+    assert.ok(queries.every(f=>['GetConfiguration','TriggerMessage','ExtendedTriggerMessage'].includes(f[2])))
+  })
+}
+
+test('Interleaved controls do not hide fragmented text or postpone a probe beyond one tick',
+  {timeout:12000},async t=>{
+    const epoch=Date.now()
+    let seconds=0
+    const wire=defaultIdWire(t,()=>epoch+seconds*1000)
+    t.mock.timers.enable({apis:['setInterval']})
+    const station=await wire.connect({autoPong:false})
+    station.clock=()=>seconds*1000
+    const {socket,ping,call,serial,next}=wire
+    const pings=[]
+    socket.on('ping',()=>pings.push(seconds))
+    const boot=await call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',
+      chargePointSerialNumber:serial})
+    assert.equal(boot.status,'Accepted')
+    await call('StatusNotification',{connectorId:1,status:'Preparing',errorCode:'NoError',
+      timestamp:new Date(epoch).toISOString()})
+    async function until(target) {
+      while(seconds<target){seconds++;t.mock.timers.tick(1000)}
+      await ping()
+    }
+    await until(14)
+    await call('Heartbeat',{})
+    // A valid control frame between fragments can consume the latest
+    // bytesRead hint. The receiver is still waiting for a continuation.
+    const text=JSON.stringify([2,'split','Heartbeat',{}])
+    socket.send(text.slice(0,11),{fin:false})
+    await ping()
+    await until(15)
+    assert.deepEqual(pings,[])
+    await until(16)
+    assert.deepEqual(pings,[16])
+    await until(31)
+    assert.deepEqual(pings,[16],'No extra probe into an unfinished message')
+    assert.equal(station.transportUncertain,true)
+    socket.send(text.slice(11),{fin:true})
+    assert.deepEqual((await next()).slice(0,2),[3,'split'])
+    assert.equal(station.transportUncertain,true,'An OCPP reply cannot satisfy a WebSocket ping')
+    socket.pong()
+    await ping()
+    assert.equal(station.transportUncertain,false)
+  })
+
+// A returning Default ID session is identified by fresh data on this socket.
+// The client's ping is a TLS barrier. Only a pong answers the server's ping.
+async function recoveredWire(t) {
+  let ms=0
+  const epoch=Date.now(),wire=defaultIdWire(t,()=>epoch+ms)
+  t.mock.timers.enable({apis:['setInterval']})
+  await wire.connect()
+  await wire.call('BootNotification',{chargePointVendor:'Teltonika',
+    chargePointModel:'EVC121',chargePointSerialNumber:wire.serial})
+  await wire.disconnect()
+  const issued={id:175,t:epoch-80000,unsupportedStop:false,receipt:'3'.repeat(64)}
+  const station=await wire.connect({autoPong:false,issued})
+  station.clock=()=>ms
+  const advance=target=>{
+    const ticks=Math.floor(target/1000)-Math.floor(ms/1000)
+    for(let n=0;n<ticks;n++){
+      ms=(Math.floor(ms/1000)+1)*1000
+      t.mock.timers.tick(1000)
+    }
+    ms=target
+  }
+  const commands=[],socket=wire.socket
+  socket.on('message',data=>{
+    const [type,,action]=JSON.parse(data.toString())
+    if(type===2 && !['GetConfiguration','TriggerMessage','ExtendedTriggerMessage'].includes(action))commands.push(action)
+  })
+  const counts=()=>JSON.parse(fs.readFileSync(join(wire.dir,'live.json'),'utf8')).link.counts
+  const status=()=>wire.call('StatusNotification',{connectorId:1,status:'SuspendedEV',
+    errorCode:'NoError',timestamp:station.iso()})
+  const meter=()=>wire.call('MeterValues',{connectorId:1,transactionId:issued.id,meterValue:[
+    {timestamp:station.iso(),sampledValue:[{value:'120',measurand:'Energy.Active.Import.Register',unit:'Wh'},
+      {value:'0',measurand:'Power.Active.Import',unit:'W'}]}]})
+  await wire.call('Heartbeat',{})
+  advance(2000)
+  await wire.next('mode')
+  await wire.ping()
+  advance(4000)
+  await status()
+  advance(6000)
+  await meter()
+  advance(14000)
+  await wire.call('Heartbeat',{})
+  await wire.ping()
+  assert.ok(station.transaction?.recovered && station.read().canStop)
+  const ping=once(socket,'ping')
+  advance(15000)
+  await ping
+  return {wire,socket,station,counts,advance,commands,issued,status,meter}
+}
+
+for(const message of ['heartbeat','meter','status'])for(const offset of [-1,1]){
+  test('Recovered session with '+message+' at the pong deadline '+offset+' ms',{timeout:8000},async t=>{
+    const {wire,socket,station,advance,commands,counts,issued,status,meter}=await recoveredWire(t)
+    advance(45000+offset)
+    if(message==='heartbeat')assert.ok((await wire.call('Heartbeat',{})).currentTime)
+    else if(message==='meter')await meter()
+    else await status()
+    assert.equal(station.read().canStop,false)
+    advance(47000)
+    assert.equal(station.verified,true)
+    assert.equal(counts().quietWait,1)
+    assert.equal(station.read().canStop,false)
+    socket.pong()
+    await wire.ping()
+    assert.equal(counts().pongRecovered,1)
+    assert.equal(station.transaction.id,issued.id)
+    assert.equal(station.read().canStop,true)
+    assert.deepEqual(commands,[])
+  })
+}
+
+test('A responsive application without a pong cannot move the absolute timeout',{timeout:8000},async t=>{
+  const {wire,socket,station,advance,commands,counts}=await recoveredWire(t)
+  const closed=once(socket,'close')
+  for(const at of [23000,40000,50000,65000,74999]){
+    advance(at)
+    assert.ok(station.verified)
+    await wire.call('Heartbeat',{})
+    if(at>=30000)assert.equal(station.read().canStop,false)
+  }
+  advance(75000)
+  await closed
+  assert.equal(counts().timeoutTraffic,1)
+  assert.equal(counts().timeout,1)
+  assert.equal(station.read().canStop,false)
+  assert.deepEqual(commands,[])
+})
+
+test('Only a valid upgrade can supersede a silent, suspended and recovered session early',{timeout:8000},async t=>{
+  const {wire,socket,station,advance,counts,commands}=await recoveredWire(t)
+  const refused=async(secret,reason)=>{
+    const offer=wire.connect.peer(secret)
+    t.after(()=>offer.terminate())
+    await assert.rejects(once(offer,'open'),reason)
+    assert.equal(socket.readyState,WebSocket.OPEN)
+  }
+  advance(29999)
+  await refused(undefined,/409/)
+  const retry=once(socket,'ping')
+  advance(30000)
+  await retry
+  assert.ok(station.transportUncertain)
+  await refused('unrelated',/403/)
+  const closed=once(socket,'close')
+  const next=wire.connect.peer()
+  t.after(()=>next.terminate())
+  await once(next,'open')
+  await closed
+  assert.equal(counts().replaced,1)
+  assert.equal(counts().accepted,2)
+  assert.equal(counts().timeout,undefined)
+  assert.equal(station.read().canStop,false)
+  assert.equal(station.transaction,null)
+  assert.deepEqual(commands,[])
+})
+
+for(const signal of ['An application message','A peer ping']){
+  test(signal+' on a suspended session prevents early takeover',{timeout:8000},async t=>{
+    const {wire,station,advance,socket,commands}=await recoveredWire(t)
+    advance(31000)
+    if(signal==='A peer ping')await wire.ping()
+    else await wire.call('Heartbeat',{})
+    const next=wire.connect.peer()
+    t.after(()=>next.terminate())
+    await assert.rejects(once(next,'open'),/409/)
+    assert.equal(socket.readyState,WebSocket.OPEN)
+    assert.equal(station.read().canStop,false)
+    socket.pong()
+    await wire.ping()
+    assert.equal(station.read().canStop,true)
+    assert.deepEqual(commands,[])
+  })
+}
+
+test('A missed late refresh recovers the same paused session over TLS without replaying a command',{timeout:10000},async t=>{
+  const {wire,socket,station,advance,commands,counts,issued,status}=await recoveredWire(t)
+  const requests=[]
+  let at=15000
+  socket.on('message',data=>{
+    const [kind,,action,p]=JSON.parse(data.toString())
+    if(kind===2 && action==='TriggerMessage' && p.requestedMessage==='StatusNotification'){
+      assert.equal(p.connectorId,1)
+      requests.push(at)
+    }
+  })
+  // Use ordinary responses until the ping that overlaps the last spaced
+  // refresh opportunity. A delayed pong cannot refresh the connector.
+  const answer=async()=>{socket.pong();await wire.ping()}
+  await answer()
+  for(at=16000;at<=182000;at+=1000){
+    advance(at)
+    if(at===55000)await status()
+    if(at>=150000)await wire.ping()
+    if((at<150000 && at%15000===0) || at===168000)await answer()
+    if(at===166000)assert.equal(station.read().canStop,false)
+    if(at===171000)assert.equal(station.read().canStop,true)
+    if(at===175000)assert.equal(station.read().canStop,false)
+  }
+  await wire.ping()
+  assert.deepEqual(requests.filter(v=>v>=150000),[170000,182000])
+  assert.equal(counts().deferredStatus,1)
+  assert.equal(station.read().canStop,false)
+  await status()
+  assert.equal(station.read().canStop,true)
+  assert.equal(station.transaction.id,issued.id)
+  assert.deepEqual(commands,[])
+})

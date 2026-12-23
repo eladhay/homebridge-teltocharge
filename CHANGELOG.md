@@ -1,5 +1,25 @@
 # Changes
 
+## 0.3.5
+
+### Recovering a TeltoCharge session
+
+- Keep a confirmed session visible in Home through brief delays while its evidence is current. Two consistent zero readings can keep a previously confirmed paused session visible after connector status expires. Stop and live watts still require their own fresh evidence.
+- Tolerate a compatible late or repeated reading during recovery. An old reading cannot extend a deadline or count toward the four fresh readings needed to confirm a session from meters alone. Conflicting data still interrupts control.
+- Allow a new Home Start when a returning charger reports Preparing and the previous meter reference belongs to a declined session. That reference cannot authorize Stop or a duplicate Start.
+- Keep an early Default ID authorization pending through healthy station updates. If the mode check times out, check the setting once more when fresh readings resume for a session issued by the bridge.
+
+### Connection and controls
+
+- Give TeltoCharge more time to complete TLS and finish fragmented messages. Space out retries and pause routine reads while waiting for a WebSocket reply. A recovering charger can get an earlier connector check after refused reads, or one retry if a delayed reply blocked the last check before expiry.
+- Pause Home commands after 15 seconds without a pong. Eligible quiet connections get additional time to reply. A matching recovered session can wait up to 60 seconds from the first unanswered ping, even if an OCPP report arrives partway through the wait.
+- Let a new authenticated connection from the same address replace a silent one during recovery. The new connection must confirm its own status and permissions. The bridge never replays a charging command.
+
+### Diagnostics
+
+- Show delayed replies, recoveries, timeouts and authenticated replacements separately in Plugin Config. Distinguish a command held before transmission from one interrupted in flight.
+- Group malformed WebSocket frames by cause and limit repeated warnings. The bridge still rejects invalid frames and keeps raw receiver text out of logs.
+
 ## 0.3.4
 
 - When the connector is confirmed available with no car, an On tap on the Matter outlet reports Off again. It sends no Start and leaves nothing queued for the next plug-in. An unavailable charger or a failed charging request still returns an error.

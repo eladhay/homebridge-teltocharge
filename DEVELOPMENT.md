@@ -47,7 +47,7 @@ Run `node --test test/diagnostics.test.cjs test/start-restart-wire.test.cjs test
 
 ## Distribution checks
 
-Previews require `private: true` and no publish configuration. The allowlist in `tools/distribution.cjs` accepts the release at exactly `0.3.4` after a deliberate manifest and lockfile change. That path requires the public npm registry, public access, removal of the private flag, MIT, the intended repository and the three discovery keywords `homebridge-plugin`, `supports-hap` and `supports-matter`. All builds reject unexpected scripts. No check or workflow publishes anything.
+Previews require `private: true` and no publish configuration. The allowlist in `tools/distribution.cjs` accepts the release at exactly `0.3.5` after a deliberate manifest and lockfile change. That path requires the public npm registry, public access, removal of the private flag, MIT, the intended repository and the three discovery keywords `homebridge-plugin`, `supports-hap` and `supports-matter`. All builds reject unexpected scripts. No check or workflow publishes anything.
 
 Review all tracked files and history, private data risks, supported host evidence and rollback before changing the manifest. Run the complete verification suite on the final clean revision. Check the exact packed archive in an isolated installation and dry run. Compare the resulting SHA-512 integrity against the registry after publication. Keep public source, release tag and archive on the same version. A new version requires another explicit review.
 

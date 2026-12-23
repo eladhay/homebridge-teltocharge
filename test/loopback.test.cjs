@@ -81,7 +81,7 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
   const boot={chargePointVendor:'Teltonika Energy',chargePointModel:'TeltoCharge_EVC121',
     chargePointSerialNumber:serial,firmwareVersion:'1.16.6'}
   const stamp=()=>new Date().toISOString()
-  const status=name=>call('StatusNotification',{connectorId:1,status:name,errorCode:'NoError',timestamp:stamp()})
+  const status=(name,timestamp=stamp())=>call('StatusNotification',{connectorId:1,status:name,errorCode:'NoError',timestamp})
   assert.equal((await call('BootNotification',boot)).status,'Accepted')
   // A wallbox can emit queued samples from before the accepted boot.
   await call('StatusNotification',{connectorId:1,status:'Available',errorCode:'NoError',
@@ -95,8 +95,15 @@ test('Loopback TLS, real Homebridge, simulated TeltoCharge and car', {timeout:24
     await assert.rejects(tile.write(false,paired),disallowed)
     await assert.rejects(tile.write(true,paired),disallowed)
   }
-  await status('Faulted')
-  await assert.rejects(tile.read())
+  // A healthy report tied with a fault cannot clear it. Local TLS can
+  // deliver both messages in one millisecond, even on a real clock.
+  const faultTime=stamp()
+  await status('Faulted',faultTime)
+  await assert.rejects(tile.read(),unavailable)
+  await status('Preparing',faultTime)
+  await assert.rejects(tile.read(),unavailable)
+  assert.equal(p.connection.station.read().canStart,false)
+  while (Date.now()<=Date.parse(faultTime)) await new Promise(resolve=>setTimeout(resolve,1))
   await status('Preparing')
   assert.deepEqual(await tile.read(),[false,false])
   await denyUnpaired(true)

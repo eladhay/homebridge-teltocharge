@@ -714,6 +714,13 @@
     endUnspecified:'Reported stop reason · Unspecified',
     readAccepted:'Read request accepted',readRejected:'Read request rejected',readUnsupported:'Unsupported read request',
     settingsReply:'Settings reply',callError:'OCPP error reply',malformed:'Invalid message',
+    pongDelayed:'WebSocket pong delayed',pongRecovered:'WebSocket pong recovered',
+    replaced:'Authenticated connection replaced a stalled link',
+    quietWait:'Waiting for a delayed session reply',quietReturn:'Session socket replied after 30 seconds',
+    frameContinuation:'Unexpected WebSocket continuation',frameSequence:'Interrupted WebSocket fragments',
+    frameReserved:'Reserved WebSocket opcode',frameOther:'Unrecognized WebSocket frame type',
+    timeoutQuiet:'No data since ping',timeoutTraffic:'Data after ping',
+    timeoutTimerLag:'Timer lag at timeout',timeoutLatePong:'Pong processed too late',
     timeout:'Connection timed out',closed:'Connection closed'
   }
   function linkHistory(l){
@@ -738,6 +745,12 @@
       <p>TCP connections <strong>${count('tcp')}</strong> · TLS handshakes <strong>${count('tls')}</strong> · OCPP connections <strong>${count('accepted')}</strong></p>
       <p>Boot messages <strong>${count('boot')}</strong> · Connector reports <strong>${count('status')}</strong> · Meter messages <strong>${count('meter')}</strong></p>
       ${accepted>0||denied>0?`<p>Charging requests accepted <strong>${accepted}</strong>${subset} · Declined <strong>${denied}</strong></p>`:''}
+      ${count('replaced')>0?`<p>Authenticated replacements <strong>${count('replaced')}</strong></p>`:''}
+      ${count('quietWait')>0?`<p>Extra waits <strong>${count('quietWait')}</strong> · Late recoveries <strong>${count('quietReturn')}</strong></p>`:''}
+      ${['frameContinuation','frameSequence','frameReserved','frameOther'].some(key=>count(key)>0)?
+        `<p>WebSocket frame errors · Unexpected continuation <strong>${count('frameContinuation')}</strong> · Interrupted fragments <strong>${count('frameSequence')}</strong> · Reserved opcode <strong>${count('frameReserved')}</strong> · Other <strong>${count('frameOther')}</strong></p>`:''}
+      ${count('timeout')>0?`<p>WebSocket timeouts <strong>${count('timeout')}</strong> · With data <strong>${count('timeoutTraffic')}</strong> · Without data <strong>${count('timeoutQuiet')}</strong></p>
+        <small>Timer lag ${count('timeoutTimerLag')} · Late pong ${count('timeoutLatePong')} · These can overlap.</small>`:''}
       <small>Traffic before authentication may come from other devices. Messages alone cannot confirm charging or a Home command.</small>
       <p><strong>${recent.length?'Recent events · Newest first':'No events yet'}</strong></p>${recent.join('')}`
   }

@@ -107,10 +107,11 @@ function verify(tmp) {
     'test/start-restart-wire.test.cjs','test/native-wire.test.cjs','test/certificate-expiry.test.cjs',
     'test/session-mismatch-wire.test.cjs','test/session-display.test.cjs',
     'test/decision-trace.test.cjs','test/ordered-session-wire.test.cjs',
-    'test/stream-order.test.cjs','test/paused-observation.test.cjs',
+    'test/stream-order.test.cjs','test/paused-observation.test.cjs','test/paused-return.test.cjs','test/fragment-return.test.cjs','test/return-order.test.cjs',
     'test/paused.test.cjs','test/pause-gaps.test.cjs','test/paused-home.test.cjs',
     'test/audit-telemetry.test.cjs','test/station-binding.test.cjs','test/import-registration.test.cjs','test/one-charger.test.cjs',
-    'test/native-permit-fresh.test.cjs','test/late-preparing.test.cjs',
+    'test/native-permit-fresh.test.cjs','test/socket-frames.test.cjs','test/native-return.test.cjs','test/late-preparing.test.cjs',
+    'test/declined-reconnect.test.cjs','test/early-authorization035.test.cjs','test/matter-unplugged.test.cjs',
     'test/decline-order.test.cjs','test/post-charge.test.cjs','test/post-charge-wire.test.cjs','test/live-reference.test.cjs','test/saved-reference.test.cjs',
     'test/generic-setup.test.cjs','test/generic-wire.test.cjs','test/generic-editor.test.cjs','test/generic-accessory.test.cjs',
     'test/paused-wire.test.cjs','test/history.test.cjs','test/refresh-home.test.cjs','test/stop-display.test.cjs']) {
