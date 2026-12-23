@@ -5,6 +5,7 @@ const fs=require('node:fs')
 const {tmpdir}=require('node:os')
 const {join}=require('node:path')
 const {once,on}=require('node:events')
+const {setTimeout:waitForIO}=require('node:timers/promises')
 const {randomBytes,createHash}=require('node:crypto')
 const WebSocket=require('ws')
 const source=process.env.TELTO_PACKAGE || join(__dirname,'..')
@@ -103,7 +104,8 @@ function defaultIdWire(t,now) {
     const closed=once(ws,'close')
     ws.close()
     await closed
-    for(let i=0;i<100 && server.station.verified;i++)await new Promise(resolve=>setTimeout(resolve,5))
+    // TLS shutdown runs on real time even when a test controls the read deadline.
+    for(let i=0;i<100 && server.station.verified;i++)await waitForIO(5)
     assert.equal(server.station.verified,false,'listener did not retire the test connection')
     server.close()
   }
@@ -908,11 +910,13 @@ for(const outcome of ['reply','error','unanswered Stop','revoked','cancelled','d
   test('Home during an optional OCPP read · '+outcome,{timeout:5000},async t=>{
     let ms=0
     const epoch=Date.now(),wire=defaultIdWire(t,()=>epoch+ms)
-    t.mock.timers.enable({apis:['setInterval']})
+    // Keep the optional read's 500 ms timeout on the same clock as the
+    // station. A slow TLS round trip must not advance only the timeout.
+    t.mock.timers.enable({apis:['setInterval','setTimeout']})
     const s=await wire.connect()
     s.clock=()=>ms
     const {call,send,raw,serial}=wire
-    const tick=()=>{ms+=1000;t.mock.timers.tick(1000)}
+    const tick=(elapsed=1000)=>{ms+=elapsed;t.mock.timers.tick(elapsed)}
     const report=status=>call('StatusNotification',{connectorId:1,status,errorCode:'NoError',timestamp:s.iso()})
     await call('BootNotification',{chargePointVendor:'Teltonika',chargePointModel:'EVC121',chargePointSerialNumber:serial})
     await report('Preparing')
@@ -940,7 +944,7 @@ for(const outcome of ['reply','error','unanswered Stop','revoked','cancelled','d
     // Neither this peer CALL nor an unrelated error frees our outgoing slot.
     await call('Heartbeat',{})
     assert.ok(!s.pending)
-    ms+=100
+    tick(100)
     if(outcome==='revoked')allowed=false
     if(outcome==='cancelled')await assert.rejects(s.write(false),/unconfirmed/)
     if(outcome==='cable changed')await report('Available')
@@ -948,6 +952,12 @@ for(const outcome of ['reply','error','unanswered Stop','revoked','cancelled','d
     if(outcome==='disconnected')await wire.disconnect()
     else if(outcome==='error')send([4,read[1],'NotSupported','',{}])
     else if(!stop)send([3,read[1],{unknownKey:read[3].key}])
+    if(stop){
+      tick(399)
+      await wire.ping()
+      assert.ok(!s.pending)
+      tick(1)
+    }
     if(stop || ['reply','error'].includes(outcome)){
       const command=await raw()
       assert.equal(command[2],stop?'RemoteStopTransaction':'RemoteStartTransaction')
